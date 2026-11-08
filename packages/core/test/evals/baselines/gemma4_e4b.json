@@ -1,126 +1,156 @@
 {
   "model": "gemma4:e4b",
-  "prompt_version": "v3",
+  "prompt_version": "v4",
   "min_confidence": 0.6,
   "saved_at": "2026-11-08",
   "sets": {
     "slack_promise": {
-      "tp": 29,
+      "tp": 24,
       "fp": 1,
-      "fn": 4,
-      "tn": 66,
-      "precision": 0.9666666666666667,
-      "recall": 0.8787878787878788,
+      "fn": 2,
+      "tn": 48,
+      "precision": 0.96,
+      "recall": 0.9230769230769231,
       "sweep": {
         "0.4": {
-          "precision": 0.9666666666666667,
-          "recall": 0.8787878787878788
+          "precision": 0.96,
+          "recall": 0.9230769230769231
         },
         "0.5": {
-          "precision": 0.9666666666666667,
-          "recall": 0.8787878787878788
+          "precision": 0.96,
+          "recall": 0.9230769230769231
         },
         "0.55": {
-          "precision": 0.9666666666666667,
-          "recall": 0.8787878787878788
+          "precision": 0.96,
+          "recall": 0.9230769230769231
         },
         "0.6": {
-          "precision": 0.9666666666666667,
-          "recall": 0.8787878787878788
+          "precision": 0.96,
+          "recall": 0.9230769230769231
         },
         "0.7": {
-          "precision": 0.9666666666666667,
-          "recall": 0.8787878787878788
+          "precision": 0.96,
+          "recall": 0.9230769230769231
         }
       }
     },
     "slack_promise_heldout": {
-      "tp": 7,
-      "fp": 4,
+      "tp": 6,
+      "fp": 1,
       "fn": 4,
-      "tn": 45,
-      "precision": 0.6363636363636364,
-      "recall": 0.6363636363636364,
+      "tn": 35,
+      "precision": 0.8571428571428571,
+      "recall": 0.6,
       "sweep": {
         "0.4": {
-          "precision": 0.6363636363636364,
-          "recall": 0.6363636363636364
+          "precision": 0.8571428571428571,
+          "recall": 0.6
         },
         "0.5": {
-          "precision": 0.6363636363636364,
-          "recall": 0.6363636363636364
+          "precision": 0.8571428571428571,
+          "recall": 0.6
         },
         "0.55": {
-          "precision": 0.6363636363636364,
-          "recall": 0.6363636363636364
+          "precision": 0.8571428571428571,
+          "recall": 0.6
         },
         "0.6": {
-          "precision": 0.6363636363636364,
-          "recall": 0.6363636363636364
+          "precision": 0.8571428571428571,
+          "recall": 0.6
         },
         "0.7": {
-          "precision": 0.6363636363636364,
-          "recall": 0.6363636363636364
+          "precision": 0.8571428571428571,
+          "recall": 0.6
+        }
+      }
+    },
+    "slack_promise_heldout_v2": {
+      "tp": 1,
+      "fp": 4,
+      "fn": 0,
+      "tn": 8,
+      "precision": 0.2,
+      "recall": 1,
+      "sweep": {
+        "0.4": {
+          "precision": 0.2,
+          "recall": 1
+        },
+        "0.5": {
+          "precision": 0.2,
+          "recall": 1
+        },
+        "0.55": {
+          "precision": 0.2,
+          "recall": 1
+        },
+        "0.6": {
+          "precision": 0.2,
+          "recall": 1
+        },
+        "0.7": {
+          "precision": 0.2,
+          "recall": 1
         }
       }
     },
     "slack_ask": {
-      "tp": 7,
-      "fp": 5,
+      "tp": 4,
+      "fp": 2,
       "fn": 3,
-      "tn": 85,
-      "precision": 0.5833333333333334,
-      "recall": 0.7,
+      "tn": 47,
+      "precision": 0.6666666666666666,
+      "recall": 0.5714285714285714,
       "sweep": {
         "0.4": {
-          "precision": 0.5833333333333334,
-          "recall": 0.7
+          "precision": 0.6666666666666666,
+          "recall": 0.5714285714285714
         },
         "0.5": {
-          "precision": 0.5833333333333334,
-          "recall": 0.7
+          "precision": 0.6666666666666666,
+          "recall": 0.5714285714285714
         },
         "0.55": {
-          "precision": 0.5833333333333334,
-          "recall": 0.7
+          "precision": 0.6666666666666666,
+          "recall": 0.5714285714285714
         },
         "0.6": {
-          "precision": 0.5833333333333334,
-          "recall": 0.7
+          "precision": 0.6666666666666666,
+          "recall": 0.5714285714285714
         },
         "0.7": {
-          "precision": 0.5833333333333334,
-          "recall": 0.7
+          "precision": 0.6666666666666666,
+          "recall": 0.5714285714285714
         }
       }
     },
     "slack_unanswered": {
       "tp": 1,
       "fp": 0,
-      "fn": 1,
-      "tn": 20,
+      "fn": 0,
+      "tn": 11,
       "precision": 1,
-      "recall": 0.5,
+      "recall": 1,
       "sweep": {
         "0.4": {
           "precision": 1,
-          "recall": 0.5
+          "recall": 1
         },
         "0.5": {
           "precision": 1,
-          "recall": 0.5
+          "recall": 1
         },
         "0.55": {
           "precision": 1,
-          "recall": 0.5
+          "recall": 1
         },
         "0.6": {
           "precision": 1,
-          "recall": 0.5
+          "recall": 1
         },
         "0.7": {
           "precision": 1,
-          "recall": 0.5
+          "recall": 1
         }
       }
     }
