@@ -25,7 +25,7 @@ import {
 import * as ollama from '../llm/ollama.js';
 import { readUserConfig } from '../userConfig.js';
 
-export const DIGEST_VERSION = 'v1';
+export const DIGEST_VERSION = 'v2';
 /** Conversations with activity this recent get digested. Covers a Monday standup's Friday. */
 export const DIGEST_LOOKBACK_SECONDS = 4 * 86_400;
 /** Only the most recent messages of a long conversation go into the prompt. */
@@ -102,6 +102,7 @@ export function digestPrompt(group: SlackMessage[], id: SlackIdentity): ollama.O
         'urgency: high only if someone is blocked on me or there is a deadline today; low for chatter or finished topics. ' +
         'my_todos: short imperative items I said I would do, or was directly asked to do, that the conversation does not show as done. Empty if none. ' +
         'open_items: unresolved questions or decisions still hanging. Empty if none. ' +
+        'Lines starting with "> " inside a message quote someone else; credit them to the original speaker, not the sender. ' +
         'Use only what the messages say. Do not invent names, tickets, or dates.',
     },
     { role: 'user', content: `Conversation in ${where}:\n${lines.join('\n')}` },

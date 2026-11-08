@@ -9,7 +9,7 @@
  */
 import * as ollama from '../../llm/ollama.js';
 import type { DetectorCache } from '../types.js';
-import { normalize, type Directedness, type SlackIdentity, type SlackMessage } from './slackMessages.js';
+import { normalize, ownText, type Directedness, type SlackIdentity, type SlackMessage } from './slackMessages.js';
 
 export interface Classification {
   /** Outbound: I committed to an action. Inbound: I'm being asked to do something. */
@@ -27,7 +27,7 @@ export interface Classification {
 export type ChatFn = (messages: ollama.OllamaChatMessage[]) => Promise<string>;
 
 /** Bump when a prompt changes: it's part of the cache key, so old answers stop being read. */
-export const PROMPT_VERSION = 'v3';
+export const PROMPT_VERSION = 'v4';
 /**
  * Below this the model is guessing. Not really a tuning knob with qwen3.5:9b: in the eval
  * nearly every answer came back at 0.85-1.0, right or wrong, so precision comes from the
@@ -41,7 +41,9 @@ const MAX_CONTEXT_TEXT = 300;
 const GROUNDING_RULE =
   'GROUNDING RULE: "quote" must be copied character-for-character from the TARGET message ' +
   '(never from the context messages). Do not paraphrase, fix spelling, add apostrophes, or ' +
-  'change capitalization. If no span of the target supports a "true" answer, the answer is false.';
+  'change capitalization. If no span of the target supports a "true" answer, the answer is false. ' +
+  'Lines that start with "> " quote what someone else said earlier: they are not the author\'s own words. ' +
+  'Judge only the unquoted lines, and never take "quote" from a "> " line.';
 
 const JSON_SHAPE_OUT =
   '{"is_commitment": boolean, "title": string, "counterparty": string|null, "due_hint": string|null, "confidence": number, "quote": string}';
@@ -264,7 +266,7 @@ export async function classify(
   const key = cacheKey(direction, m, deps.model ?? ollama.getOllamaModel());
   const hit = deps.cache.get(key);
   if (hit) return JSON.parse(hit) as Classification;
-  const result = parseClassification(await (deps.chat ?? defaultChat)(prompt()), m.text);
+  const result = parseClassification(await (deps.chat ?? defaultChat)(prompt()), ownText(m.text));
   deps.cache.set(key, JSON.stringify(result));
   return result;
 }

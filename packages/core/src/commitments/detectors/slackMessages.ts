@@ -276,8 +276,16 @@ const matchesAny = (text: string, res: RegExp[]) => {
 };
 
 /** Stage 1 for slack_promise: my own message in a first-person future-commitment shape. */
+/**
+ * The author's own words: drops "> " lines, which capture writes for Slack quote blocks
+ * (someone else's words the author is replying to).
+ */
+export function ownText(text: string): string {
+  return text.split('\n').filter((l) => !l.startsWith('> ') && l !== '>').join('\n').trim();
+}
+
 export function promisePrefilter(m: SlackMessage): boolean {
-  return m.fromMe && matchesAny(m.text, PROMISE_PATTERNS);
+  return m.fromMe && matchesAny(ownText(m.text), PROMISE_PATTERNS);
 }
 
 /** How a message reaches me, strongest first. null = not aimed at me. */
@@ -300,7 +308,8 @@ export function directedness(m: SlackMessage, id: SlackIdentity, myThreads: Set<
 export function inboundPrefilter(m: SlackMessage, id: SlackIdentity, myThreads: Set<string>): Directedness | null {
   const d = directedness(m, id, myThreads);
   if (!d) return null;
-  return matchesAny(m.text, ASK_PATTERNS) || matchesAny(m.text, QUESTION_PATTERNS) ? d : null;
+  const own = ownText(m.text);
+  return matchesAny(own, ASK_PATTERNS) || matchesAny(own, QUESTION_PATTERNS) ? d : null;
 }
 
 /** "@alex.rivera" style handles in the text that aren't one of mine. */

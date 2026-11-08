@@ -20,6 +20,7 @@ import {
   laterReplyFromMe,
   parsePermalink,
   promisePrefilter,
+  ownText,
   toMessage,
   type SlackIdentity,
 } from '../../../src/commitments/detectors/slackMessages.js';
@@ -78,6 +79,20 @@ describe('promise prefilter', () => {
   it.each(no)('rejects %j', (text) => expect(promisePrefilter(msg({ sender: ME, text }))).toBe(false));
   it("ignores other people's promises", () => {
     expect(promisePrefilter(msg({ sender: 'Robin Gray (He/Him)', text: "I'll take a look" }))).toBe(false);
+  });
+});
+
+describe('quoted lines', () => {
+  it('ownText drops "> " quote lines', () => {
+    expect(ownText("> I'll take a look tomorrow\nthanks, sounds good")).toBe('thanks, sounds good');
+  });
+  it('a quoted promise from someone else is not my promise', () => {
+    expect(promisePrefilter(msg({ sender: ME, text: "> I'll take a look tomorrow\nthanks!" }))).toBe(false);
+    expect(promisePrefilter(msg({ sender: ME, text: "> can you check this?\nyep ill check it" }))).toBe(true);
+  });
+  it('rejects a model quote taken from a quoted line', () => {
+    const raw = JSON.stringify({ is_commitment: true, title: 't', confidence: 0.9, quote: "I'll take a look tomorrow" });
+    expect(parseClassification(raw, ownText("> I'll take a look tomorrow\nthanks!")).quote).toBe('');
   });
 });
 
