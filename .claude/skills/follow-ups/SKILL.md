@@ -7,11 +7,11 @@ Review your pending @mentions, PR review requests, and follow-up items. Mark eac
 0. Call `log_usage` with `{ skill: "follow-ups" }`.
 1. Call `get_inbox` — returns compact mentions, pending PR reviews, and open follow-ups in one call.
 
-2. Display mentions grouped by app:
+2. Display mentions (Slack DMs and @mentions from other people, already sorted unanswered first):
    ```
    **@-mentions (last 48h)**
-   
-   [App] — [window_title] ([count] mentions, first: [time], last: [time])
+
+   - [from] in [channel] ([message_count] msgs, last [latest.sent_at]) [✓ if replied]: [latest.text, trimmed] — [permalink]
    ```
 
 3. Display open PRs:
@@ -36,5 +36,5 @@ Review your pending @mentions, PR review requests, and follow-up items. Mark eac
 
 ## Notes
 - This is surfaced automatically by `/standup` and `/whats-next`, but you can run it standalone any time.
-- Mention detection has blind spots: it only sees text that was on-screen during a sample (every 15s by default) and caught by OCR. Missed DMs or quickly-dismissed notifications won't appear here.
+- Mention detection has blind spots: it only sees Slack messages the capture daemon extracted while Slack was on screen. DMs you never opened won't appear here.
 - Uses `get_inbox` for a single compact call — no disk saves needed.

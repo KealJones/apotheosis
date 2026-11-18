@@ -11,7 +11,24 @@ vi.mock('../../src/integrations/github.js', () => ({
 
 import { getInbox } from '../../src/queries/getInbox.js';
 
-beforeAll(() => { setupTestDb(); });
+const DAY_START = Math.floor(new Date(DAY_START_ISO).getTime() / 1000);
+
+beforeAll(() => {
+  const db = setupTestDb();
+  // On top of the fixture's Morgan Lee DM (unanswered) and Sam Patel's @supportsquad post (not me):
+  const insert = db.prepare(`
+    INSERT INTO slack_messages (captured_at, channel, sender, text, date_bucket, time_label, permalink, dedupe_hash)
+    VALUES (?, ?, ?, ?, 'Today', NULL, NULL, ?)
+  `);
+  // A channel @mention I answered afterwards.
+  insert.run(DAY_START + 1000, 'frontend', 'Riley Chen (They/Them)', '@testuser can you look at the build?', 'inbox-1');
+  insert.run(DAY_START + 1100, 'frontend', 'Test User', 'on it', 'inbox-2');
+  // My own name in my own message, and a bot ping: neither is a mention.
+  insert.run(DAY_START + 1200, 'frontend', 'Test User', 'Test User here, shipping now', 'inbox-3');
+  insert.run(DAY_START + 1300, 'GitHub (DM)', 'GitHub', 'Review requested from @testuser', 'inbox-4');
+  insert.run(DAY_START + 1310, 'GitHub (DM)', '(unknown)', 'github-advanced-security[bot] commented', 'inbox-5');
+  insert.run(DAY_START + 1320, 'Activity', 'Slackbot mentioned you in #general', 'Reminder: @testuser', 'inbox-6');
+});
 afterAll(() => { teardownTestDb(); });
 
 describe('get_inbox', () => {
@@ -23,15 +40,13 @@ describe('get_inbox', () => {
     expect(data).toHaveProperty('summary');
   });
 
-  it('includes compact mention groups', () => {
+  it('lists Slack DMs and @mentions from other people, unanswered first', () => {
     const data = getInbox({ mentions_since: DAY_START_ISO });
-    expect(data.mentions.length).toBeGreaterThanOrEqual(1);
-    const group = data.mentions[0];
-    expect(group).toHaveProperty('mention_count');
-    expect(group).toHaveProperty('first_seen');
-    expect(group).toHaveProperty('last_seen');
-    // Should NOT have full mentions array
-    expect(group).not.toHaveProperty('mentions');
+    expect(data.mentions.map((m) => [m.via, m.from, m.replied])).toEqual([
+      ['dm', ['Morgan Lee'], false],
+      ['mention', ['Riley Chen'], true],
+    ]);
+    expect(data.mentions[1].latest.text).toBe('@testuser can you look at the build?');
   });
 
   it('includes pending reviews from mocked gh', () => {

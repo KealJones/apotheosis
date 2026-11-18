@@ -90,10 +90,11 @@ description: Generate a standup from captured activity. Defaults to yesterday, b
 
 5. Surface any pending follow-ups using `get_inbox`:
    - Call `get_inbox` (uses default 48h lookback for mentions).
+   - `mentions` are Slack DMs and @mentions from other people, unanswered first. Show only `replied: false` ones; a replied one is already handled.
    - Display inline after the standup:
    ```
    **Needs attention:**
-   - @mention from [app] at [time]: [context]
+   - [from] in [channel] ([latest.sent_at]): [latest.text, trimmed] — [permalink]
    - PR review: [title] — [url]
    ```
 

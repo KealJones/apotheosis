@@ -62,7 +62,8 @@ export function mentionsMe(text: string, id: SlackIdentity): boolean {
 }
 
 /** Rows whose "sender" is capture debris or an integration, not a person asking you something. */
-const NON_PERSON_SENDER = /^(show more|github|jira|slackbot|google calendar|google drive|workflow builder|polly|giphy)$|bot$/i;
+const NON_PERSON_SENDER =
+  /^$|^(show more|github|jira|jira integration plus|slackbot|google calendar|google drive|workflow builder|polly|giphy)$|bot$|app notification$/i;
 /** The Activity view renders the sender as "Sam Patel mentioned you in #general". */
 const ACTIVITY_SENDER = /^(.+?) (?:mentioned you|replied to you|replied in a thread)\b/i;
 
@@ -296,7 +297,8 @@ export type Directedness = 'dm' | 'mention' | 'group_dm' | 'my_thread';
  * never "directed" on their own: a question to 300 people isn't your to-do.
  */
 export function directedness(m: SlackMessage, id: SlackIdentity, myThreads: Set<string>): Directedness | null {
-  if (m.fromMe || NON_PERSON_SENDER.test(stripPronouns(m.sender))) return null;
+  // `who`, not `sender`: unwraps "Slackbot mentioned you in #x", and "(unknown)" strips to "".
+  if (m.fromMe || NON_PERSON_SENDER.test(m.who)) return null;
   if (m.kind === 'dm') return 'dm';
   if (mentionsMe(m.text, id) || ACTIVITY_SENDER.test(m.sender)) return 'mention';
   if (m.kind === 'group_dm') return 'group_dm';

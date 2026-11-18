@@ -170,11 +170,11 @@ All responses fit within LLM context windows — no disk saves or `jq` extractio
 - `triage_samples` -> user decides -> `delete_samples` or `link_evidence`
 - `log_idea` -> later `list_ideas` -> optionally promote to project
 - `create_project` -> `link_evidence` (tag samples as evidence for it)
-- `get_inbox` — one call for skills: OCR mentions, PR review requests (`gh`), and the top ranked open to-dos (same ranking as `todo_list`)
+- `get_inbox` — one call for skills: Slack DMs and @mentions from others (with a `replied` flag), PR review requests (`gh`), and the top ranked open to-dos (same ranking as `todo_list`)
 - `todo_resolve` — close a to-do as done, dismissed, or not_a_thing, with a one-line note
 - `log_usage` — called by skills as step 0 to record invocations; `usage_stats` — query usage data with per-name breakdown and 14-day daily trends
 - `get_inbox` and `standup_draft` call `gh` for review requests — requires the `gh` CLI to be authenticated
-- `mentions` searches OCR text for name patterns configured in `user-config.json`; shared `scanAndGroupMentions()` function is reused by `get_inbox`
+- `mentions` searches OCR text for name patterns configured in `user-config.json`. `get_inbox` does not use it: OCR matches your own name wherever it's rendered (browser profile, sidebars), so the inbox reads captured Slack messages instead
 
 ### Compact mode
 Key tools (`summarize_window`, `standup_draft`, `triage_samples`, `mentions`) support a `compact` parameter. When `true`:
