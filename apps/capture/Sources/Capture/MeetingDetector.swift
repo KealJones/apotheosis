@@ -81,16 +81,19 @@ enum MicrophoneMonitor {
     /// opens the mic (observed while our recorder was the only mic user), so it is
     /// ignored too; otherwise it would keep every recorded meeting alive forever.
     static func isInUse() -> Bool {
-        if #available(macOS 14.2, *), let inUse = isInUseByOtherProcess() {
-            return inUse
+        if #available(macOS 14.2, *), let holders = otherInputHolders() {
+            return !holders.isEmpty
         }
         return defaultInputIsRunningSomewhere()
     }
 
-    private static let ignoredExecutables: Set<String> = ["corespeechd", "corespeechd_system"]
+    private static let ignoredExecutables: Set<String> = ["corespeechd", "corespeechd_system", "CoreSpeechXPC"]
 
+    /// Executable names of the other processes currently running audio input (ignored ones
+    /// excluded), or nil when the per-process objects are unavailable. Also used to log
+    /// what was still holding the mic when a meeting ends because its tab or app went away.
     @available(macOS 14.2, *)
-    private static func isInUseByOtherProcess() -> Bool? {
+    static func otherInputHolders() -> [String]? {
         let system = AudioObjectID(kAudioObjectSystemObject)
         var listAddress = AudioObjectPropertyAddress(
             mSelector: kAudioHardwarePropertyProcessObjectList,
@@ -103,6 +106,7 @@ enum MicrophoneMonitor {
         guard AudioObjectGetPropertyData(system, &listAddress, 0, nil, &size, &processes) == noErr else { return nil }
 
         let ownPid = getpid()
+        var holders: [String] = []
         for process in processes {
             var pid: pid_t = 0
             var pidSize = UInt32(MemoryLayout<pid_t>.size)
@@ -123,9 +127,10 @@ enum MicrophoneMonitor {
             )
             guard AudioObjectGetPropertyData(process, &runningAddress, 0, nil, &runningSize, &running) == noErr,
                   running != 0 else { continue }
-            if !ignoredExecutables.contains(executableName(pid: pid)) { return true }
+            let name = executableName(pid: pid)
+            if !ignoredExecutables.contains(name) { holders.append(name) }
         }
-        return false
+        return holders
     }
 
     private static func executableName(pid: pid_t) -> String {
@@ -191,6 +196,9 @@ final class MeetingDetector: @unchecked Sendable {
 
     private static let pollInterval: TimeInterval = 5
     private static let idleEndThreshold: Int64 = 30
+    /// Ends a meeting whose tab/app has been gone this long even if some other process
+    /// (a voice assistant, another tab) keeps the mic busy and mic-idle never fires.
+    private static let sourceGoneEndThreshold: Int64 = 60
     private static let minimumDuration: Int64 = 60
 
     private static let meetingAppBundleIds: Set<String> = Set(
@@ -201,6 +209,8 @@ final class MeetingDetector: @unchecked Sendable {
         let id: Int64
         let startedAt: Int64
         var lastMicActiveAt: Int64
+        /// Last tick the meeting's tab (same room) or native app was still present.
+        var lastSourceSeenAt: Int64
         let platform: MeetingPlatform
         /// `external_id`, or the URL when there's no external id — identifies "this
         /// room" for the consent prompt's "Always for this room" action.
@@ -258,6 +268,8 @@ final class MeetingDetector: @unchecked Sendable {
         let now = Int64(Date().timeIntervalSince1970)
         let micActive = MicrophoneMonitor.isInUse()
 
+        if pending != nil, endIfSourceGone(now: now) { return }
+
         if micActive {
             handleMicActive(now: now)
         } else if pending != nil {
@@ -296,7 +308,7 @@ final class MeetingDetector: @unchecked Sendable {
         guard id > 0 else { return }
 
         let roomKey = source.externalId ?? source.url
-        pending = PendingMeeting(id: id, startedAt: now, lastMicActiveAt: now, platform: source.platform,
+        pending = PendingMeeting(id: id, startedAt: now, lastMicActiveAt: now, lastSourceSeenAt: now, platform: source.platform,
                                  roomKey: roomKey, title: source.title, recorder: nil,
                                  statusWithoutRecorder: .skipped)
         print("[MeetingDetector] Meeting detected — id=\(id) platform=\(source.platform.rawValue) url=\(source.url ?? "nil")")
@@ -364,6 +376,50 @@ final class MeetingDetector: @unchecked Sendable {
                 pending = meeting
             }
         }
+    }
+
+    /// Second end signal. Mic-idle alone fails when another process holds the mic, so a
+    /// meeting also ends when its room's tab (or its native app) has been gone for
+    /// `sourceGoneEndThreshold`, or right away when a different meeting room is open
+    /// instead. Returns true when it finalized the pending meeting.
+    private func endIfSourceGone(now: Int64) -> Bool {
+        guard var meeting = pending else { return false }
+        let presence = sourcePresence(of: meeting)
+        if presence == .present {
+            meeting.lastSourceSeenAt = now
+            pending = meeting
+            return false
+        }
+        let goneFor = now - meeting.lastSourceSeenAt
+        guard presence == .otherRoom || goneFor >= Self.sourceGoneEndThreshold else { return false }
+
+        var holders = "unknown"
+        if #available(macOS 14.2, *), let names = MicrophoneMonitor.otherInputHolders() {
+            holders = names.isEmpty ? "none" : names.joined(separator: ", ")
+        }
+        let why = presence == .otherRoom ? "a different meeting room is open" : "its tab/app has been gone \(goneFor)s"
+        print("[MeetingDetector] Meeting \(meeting.id) ending: \(why). Mic still held by: \(holders)")
+        finalize(meeting: meeting, endedAt: meeting.lastSourceSeenAt)
+        pending = nil
+        return true
+    }
+
+    private enum SourcePresence { case present, gone, otherRoom }
+
+    private func sourcePresence(of meeting: PendingMeeting) -> SourcePresence {
+        var sawOtherRoom = false
+        for tab in ActiveContext.fetchAllTabURLs() {
+            guard let match = MeetingURLMatcher.match(url: tab.url), match.platform == meeting.platform else { continue }
+            let key = match.externalId ?? tab.url
+            if meeting.roomKey == nil || key == meeting.roomKey { return .present }
+            sawOtherRoom = true
+        }
+        if sawOtherRoom { return .otherRoom }
+        let running = Set(NSWorkspace.shared.runningApplications.compactMap { $0.bundleIdentifier })
+        if MeetingAppBundle.allCases.contains(where: { $0.platform == meeting.platform && running.contains($0.rawValue) }) {
+            return .present
+        }
+        return .gone
     }
 
     private func handleMicInactive(now: Int64) {
