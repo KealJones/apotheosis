@@ -2,21 +2,7 @@
 
 ADHD-friendly work tracker that runs silently in the background, captures what you're doing, and turns it into standups, timelines, and a portfolio of your impact — all local, all private.
 
-## Read this first: safety, legality, and your responsibility
-
-Apotheosis records what is on your screen and, if you turn them on, audio from your meetings and local AI summaries of your Slack conversations. Everything stays on your machine, but "local" does not make it automatically legal or allowed.
-
-- **Check your employer's policies.** Many companies restrict screen capture, meeting recording, which AI tools and models you may use, and where work data may be stored. If this runs on a work machine, read those policies (or ask) first. If anything is unclear, don't enable it.
-- **Meeting recording is off by default, and should usually stay off.** Recording or transcribing a conversation without the consent the law requires can be a crime and can expose you to civil liability. Some places require the consent of *everyone* on a call, and you usually can't know where every participant is. Many employers also only allow recording through approved meeting tools. Only turn on `meetings.enabled` if you are sure it is legal where you and every participant are *and* allowed by your employer. `/init` and `setup.sh` ask you to confirm both before enabling it.
-- **Local AI features are off by default.** Local Slack digests (`slack.local_digest`) and the other local-model features run whatever Ollama model you configure (default `gemma4:e4b`). Make sure Ollama and that model are on your employer's approved list, or don't enable them.
-- **Keep less.** Set `capture.retention_days` so raw captures age out instead of piling up forever.
-- **You can always turn it off.** Use Pause in the menu bar, the capture schedule, or `/capture stop`.
-
-### Disclaimer and assumption of risk
-
-Apotheosis is provided "as is", without warranty of any kind, under the [MIT License](LICENSE). The authors and contributors are not liable for any claim, damages, or other liability arising from its use, including use that violates recording, wiretapping, eavesdropping, privacy, or data-protection laws, or an employer's policies.
-
-**You are solely responsible for how you use this software.** By installing it or enabling any of its features, you agree that you have checked and will follow the laws and policies that apply to you and to everyone whose words, images, or messages it may capture, including obtaining any consent those laws require, and that you assume all risk of doing so. Nothing in this project is legal advice. If you are unsure whether a use is legal or allowed, don't do it, or ask a lawyer.
+> **Before you install:** this records your screen and, if you opt in, meetings and Slack. Read [Safety, legality, and your responsibility](#safety-legality-and-your-responsibility) and the [disclaimer](#disclaimer-and-assumption-of-risk) first.
 
 ## Getting started
 
@@ -570,3 +556,19 @@ All data stays on your Mac. Nothing is sent anywhere.
 - **Logs** go to `~/Library/Logs/apotheosis/`, not world-readable `/tmp`.
 - **Evidence protection.** Samples tagged as evidence (via `/cleanup-samples`) cannot be deleted by `delete_samples` and are skipped by `capture.retention_days`.
 - **Recording other people is on you, not the tool.** Meeting recording is opt-in, gated by consent controls (see above), and only ever captures your own machine's mic + system audio — but you are responsible for disclosing that a meeting is being recorded, and some jurisdictions require *all-party* consent to record a conversation, not just your own. Know the law where you (and everyone else on the call) are before turning `meetings.enabled` on.
+
+## Safety, legality, and your responsibility
+
+Apotheosis records what is on your screen and, if you turn them on, audio from your meetings and local AI summaries of your Slack conversations. Everything stays on your machine, but "local" does not make it automatically legal or allowed.
+
+- **Check your employer's policies.** Many companies restrict screen capture, meeting recording, which AI tools and models you may use, and where work data may be stored. If this runs on a work machine, read those policies (or ask) first. If anything is unclear, don't enable it.
+- **Meeting recording is off by default, and should usually stay off.** Recording or transcribing a conversation without the consent the law requires can be a crime and can expose you to civil liability. Some places require the consent of *everyone* on a call, and you usually can't know where every participant is. Many employers also only allow recording through approved meeting tools. Only turn on `meetings.enabled` if you are sure it is legal where you and every participant are *and* allowed by your employer. `/init` and `setup.sh` ask you to confirm both before enabling it.
+- **Local AI features are off by default.** Local Slack digests (`slack.local_digest`) and the other local-model features run whatever Ollama model you configure (default `gemma4:e4b`). Make sure Ollama and that model are on your employer's approved list, or don't enable them.
+- **Keep less.** Set `capture.retention_days` so raw captures age out instead of piling up forever.
+- **You can always turn it off.** Use Pause in the menu bar, the capture schedule, or `/capture stop`.
+
+### Disclaimer and assumption of risk
+
+Apotheosis is provided "as is", without warranty of any kind, under the [MIT License](LICENSE). The authors and contributors are not liable for any claim, damages, or other liability arising from its use, including use that violates recording, wiretapping, eavesdropping, privacy, or data-protection laws, or an employer's policies.
+
+**You are solely responsible for how you use this software.** By installing it or enabling any of its features, you agree that you have checked and will follow the laws and policies that apply to you and to everyone whose words, images, or messages it may capture, including obtaining any consent those laws require, and that you assume all risk of doing so. Nothing in this project is legal advice. If you are unsure whether a use is legal or allowed, don't do it, or ask a lawyer.
