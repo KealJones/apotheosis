@@ -247,4 +247,39 @@ describe('meeting detector', () => {
     const meeting_rows = rows(db);
     expect(meeting_rows[0].status).toBe('open'); // Still open
   });
+
+  it('carries due hint, counterparty, confidence and asks of me from an assist summary', async () => {
+    const startedAt = realNow - DAY;
+    const id = insertMeeting(db, {
+      startedAt,
+      endedAt: startedAt + 1800,
+      title: 'Planning',
+      actionItems: [
+        { text: 'Size the widget migration', owner: 'me' },
+        { text: 'Maybe look at the flaky test', owner: 'me' },
+      ],
+      summaryGeneratedAt: startedAt + 1800,
+    });
+    const items = [
+      { text: 'Size the widget migration', owner: 'me', due_hint: 'by Friday', counterparty: 'Pat Example', confidence: 0.9, quote: "I'll size it by Friday" },
+      { text: 'Maybe look at the flaky test', owner: 'me', confidence: 0.3 },
+    ];
+    db.prepare('UPDATE meetings SET action_items = ?, summary = ? WHERE id = ?').run(
+      JSON.stringify(items),
+      JSON.stringify({ tldr: 't', action_items: items, asks_of_me: [{ text: 'Review the design doc', owner: 'me', counterparty: 'Sam Example', confidence: 0.6 }] }),
+      id,
+    );
+
+    await runDetectors({ detectors: [meeting], now: realNow });
+    const byTitle = Object.fromEntries(rows(db).map((r) => [r.title, r]));
+    expect(byTitle['Size the widget migration']).toMatchObject({
+      due_hint: 'by Friday',
+      counterparty: 'Pat Example',
+      confidence: 0.9,
+      committed_at: startedAt,
+    });
+    expect(byTitle['Size the widget migration'].detail).toContain("I'll size it by Friday");
+    expect(byTitle['Maybe look at the flaky test'].confidence).toBe(0.3);
+    expect(byTitle['Asked: Review the design doc']).toMatchObject({ counterparty: 'Sam Example', confidence: 0.6 });
+  });
 });

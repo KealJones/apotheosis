@@ -1,8 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 
-import { getDb, tracked } from '@apotheosis/core';
+import { getDb, summarizeEndedMeetings, tracked, upsertCaptions, type CaptionInput } from '@apotheosis/core';
 
 import * as recentActivity from './tools/recent_activity.js';
 import * as summarizeWindow from './tools/summarize_window.js';
@@ -97,8 +97,73 @@ function buildServer() {
 const PORT = Number(process.env.APOTHEOSIS_MCP_PORT ?? 47330);
 const HOST = '127.0.0.1';
 
+const MAX_CAPTION_BODY = 256 * 1024;
+
+/**
+ * POST /captions from the Meet captions extension (apps/meet-captions). Only a Chrome
+ * extension origin is accepted: a web page can't forge its Origin header, so pages the user
+ * visits can't write into their transcripts. The Host check stops DNS rebinding.
+ */
+async function handleCaptions(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const origin = req.headers.origin ?? '';
+  const host = req.headers.host ?? '';
+  if (!origin.startsWith('chrome-extension://') || ![`127.0.0.1:${PORT}`, `localhost:${PORT}`].includes(host)) {
+    res.writeHead(403).end();
+    return;
+  }
+  const cors = {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'POST',
+    'Access-Control-Allow-Headers': 'content-type',
+  };
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, cors).end();
+    return;
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(405, cors).end();
+    return;
+  }
+  let raw = '';
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > MAX_CAPTION_BODY) {
+      res.writeHead(413, cors).end();
+      return;
+    }
+  }
+  let captions: CaptionInput[];
+  try {
+    const body = JSON.parse(raw) as { captions?: unknown };
+    captions = (Array.isArray(body.captions) ? body.captions : [])
+      .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === 'object')
+      .filter((c) => typeof c.key === 'string' && typeof c.text === 'string')
+      .slice(0, 200)
+      .map((c) => ({
+        key: String(c.key),
+        speaker: typeof c.speaker === 'string' ? c.speaker : '',
+        text: String(c.text),
+        url: typeof c.url === 'string' ? c.url : undefined,
+        at: typeof c.at === 'number' ? c.at : undefined,
+      }));
+  } catch {
+    res.writeHead(400, cors).end();
+    return;
+  }
+  const result = upsertCaptions(captions);
+  res.writeHead(200, { ...cors, 'Content-Type': 'application/json' }).end(JSON.stringify(result));
+}
+
 const httpServer = createServer(async (req, res) => {
-  if (new URL(req.url ?? '/', `http://${HOST}`).pathname !== '/mcp') {
+  const pathname = new URL(req.url ?? '/', `http://${HOST}`).pathname;
+  if (pathname === '/captions') {
+    await handleCaptions(req, res).catch((err) => {
+      process.stderr.write(`Captions error: ${err}\n`);
+      if (!res.headersSent) res.writeHead(500).end();
+    });
+    return;
+  }
+  if (pathname !== '/mcp') {
     res.writeHead(404).end();
     return;
   }
@@ -130,3 +195,10 @@ httpServer.on('error', (err) => {
 httpServer.listen(PORT, HOST, () => {
   process.stderr.write(`apotheosis MCP server listening on http://localhost:${PORT}/mcp\n`);
 });
+
+// Post-meeting pass: this server is the always-on process, so it summarizes meetings as they
+// end, whether or not the dashboard is open.
+const log = (line: string) => process.stderr.write(`[${new Date().toISOString()}] ${line}\n`);
+setInterval(() => {
+  summarizeEndedMeetings(log).catch((err) => log(`post-meeting pass crashed: ${err}`));
+}, 60_000).unref();

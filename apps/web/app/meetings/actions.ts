@@ -1,6 +1,6 @@
 'use server';
 
-import { listMeetings as coreListMeetings, getMeeting as coreGetMeeting, deleteMeeting as coreDeleteMeeting, summarizeMeeting as coreSummarizeMeeting, searchMeetings as coreSearchMeetings } from '@apotheosis/core';
+import { listMeetings as coreListMeetings, getMeeting as coreGetMeeting, deleteMeeting as coreDeleteMeeting, summarizeMeeting as coreSummarizeMeeting, searchMeetings as coreSearchMeetings, getReadOnlyDb } from '@apotheosis/core';
 
 export async function listMeetingsAction(since?: string, until?: string, limit: number = 50) {
   try {
@@ -63,4 +63,25 @@ export async function searchMeetingsAction(query: string, limit: number = 50) {
       error: error instanceof Error ? error.message : 'Failed to search meetings',
     };
   }
+}
+
+export interface MeetingCommitment {
+  id: number;
+  title: string;
+  status: string;
+  due_hint: string | null;
+  counterparty: string | null;
+  confidence: number;
+}
+
+/** To-dos the meeting detector made from this meeting, with their current status. */
+export async function meetingCommitmentsAction(meeting_id: number): Promise<MeetingCommitment[]> {
+  return getReadOnlyDb()
+    .prepare(
+      `SELECT id, title, status, due_hint, counterparty, confidence FROM commitments
+       WHERE source = 'meeting' AND source_ref LIKE ? ORDER BY id`
+    )
+    .all(`meeting:${meeting_id}:%`)
+    // node:sqlite rows have a null prototype, which server actions refuse to serialize.
+    .map((row: object) => ({ ...row })) as unknown as MeetingCommitment[];
 }

@@ -1,3 +1,4 @@
+import { readableSegments } from '../meetings/captions.js';
 import { getDb } from '../db.js';
 
 export interface GetMeetingArgs {
@@ -75,12 +76,14 @@ export function getMeeting(args: GetMeetingArgs): GetMeetingResult {
   }
 
   // Get segment count and optionally the full transcript
-  const segments = db.prepare(`
-    SELECT started_ms, channel, speaker, text
+  const rawSegments = db.prepare(`
+    SELECT started_ms, ended_ms, channel, speaker, text, source
     FROM meeting_segments
     WHERE meeting_id = ?
     ORDER BY started_ms ASC
-  `).all(meeting.id) as SegmentRow[];
+  `).all(meeting.id) as unknown as (SegmentRow & { ended_ms: number; source: string })[];
+  // Captions when the meeting has them, else speech-to-text without the mic echo.
+  const segments = readableSegments(rawSegments);
 
   let actionItems: unknown = null;
   let participants: unknown = null;
