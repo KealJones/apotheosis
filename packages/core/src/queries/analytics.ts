@@ -19,7 +19,7 @@ function toRange(args: AnalyticsRangeArgs): { sinceUnix: number; untilUnix: numb
 // estimate codeTime.ts already uses (sample_count * 15 seconds), so "active
 // time" reads consistently across the whole app rather than each query
 // inventing its own unit.
-const SAMPLE_INTERVAL_SECONDS = 15;
+export const SAMPLE_INTERVAL_SECONDS = 15;
 
 function samplesToHours(sampleCount: number): number {
   return Math.round(((sampleCount * SAMPLE_INTERVAL_SECONDS) / 3600) * 100) / 100;

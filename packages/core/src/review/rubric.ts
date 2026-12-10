@@ -200,6 +200,26 @@ export function loadRubric(configDir: string = findConfigDir()): Rubric {
   };
 }
 
+const LIST_ITEM_RE = /^\s*(?:[-*+•]|\d+[.)])\s+(.+)$/;
+
+/**
+ * The separate statements of an expectation, so each can be judged on its own: its markdown
+ * list items, or else its blank-line-separated paragraphs (how the ladders write a level's
+ * several "I ..." statements). Empty when the expectation is a single statement.
+ */
+export function expectationStatements(text: string | null): string[] {
+  if (!text) return [];
+  const items: string[] = [];
+  for (const line of text.split('\n')) {
+    const m = line.match(LIST_ITEM_RE);
+    if (m) items.push(m[1].trim());
+    else if (items.length > 0 && /^\s+\S/.test(line)) items[items.length - 1] += ` ${line.trim()}`;
+  }
+  if (items.length >= 2) return items;
+  const paragraphs = text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return paragraphs.length >= 2 ? paragraphs : [];
+}
+
 /** Look up a level by id. Throws on an unknown id; never falls back to a default. */
 export function getLevel(rubric: Rubric, id: string): Level {
   const level = rubric.levels.find((l) => l.id === id);

@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
+import { execSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,6 +9,7 @@ import { ensureReviewScoreCache } from '../../src/db.js';
 import {
   checkWriting,
   collectEvidence,
+  expectationStatements,
   getEvidenceItem,
   getLevel,
   loadRubric,
@@ -15,7 +17,16 @@ import {
   scoreReview,
   type Rubric,
 } from '../../src/review/index.js';
+import type { MergedPr } from '../../src/integrations/github.js';
 import type { OllamaChatMessage } from '../../src/llm/ollama.js';
+
+// Never shell out to the real gh: merged PRs come from these.
+const gh = vi.hoisted(() => ({ getMergedPrs: vi.fn(), getMergedPr: vi.fn() }));
+vi.mock('../../src/integrations/github.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/integrations/github.js')>()),
+  getMergedPrs: gh.getMergedPrs,
+  getMergedPr: gh.getMergedPr,
+}));
 
 // The committed example rubric, never the user's own config in the data dir.
 const REPO_CONFIG = path.resolve(__dirname, '../../../../config');
@@ -39,10 +50,48 @@ afterAll(() => {
   fs.rmSync(aiLogDir, { recursive: true, force: true });
   delete process.env.APOTHEOSIS_AI_USAGE_LOG_DIR;
 });
+beforeEach(() => {
+  gh.getMergedPrs.mockReset().mockReturnValue([]);
+  gh.getMergedPr.mockReset().mockReturnValue(null);
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   db.exec('DELETE FROM review_score_cache');
 });
+
+function pr(fields: Partial<MergedPr> & Pick<MergedPr, 'nwo' | 'number'>): MergedPr {
+  return {
+    title: `Change ${fields.number}`,
+    url: `https://github.com/${fields.nwo}/pull/${fields.number}`,
+    mergedAt: '2024-03-04T10:00:00Z',
+    body: '',
+    ...fields,
+  };
+}
+
+function insertProject(slug: string, name: string, createdIso: string): number {
+  return Number(
+    db.prepare('INSERT INTO projects (slug, name, description, status, created_at) VALUES (?, ?, NULL, ?, ?)')
+      .run(slug, name, 'active', new Date(createdIso).getTime()).lastInsertRowid
+  );
+}
+
+function insertSample(iso: string, fields: { window_title?: string; url?: string; document_path?: string }): number {
+  return Number(
+    db.prepare('INSERT INTO samples (taken_at, window_title, url, document_path, screenshot_path) VALUES (?, ?, ?, ?, ?)')
+      .run(at(iso), fields.window_title ?? null, fields.url ?? null, fields.document_path ?? null, 'none.png').lastInsertRowid
+  );
+}
+
+/** The example rubric with one criterion's P4 bar replaced. */
+function withTarget(id: string, text: string): Rubric {
+  return {
+    ...rubric,
+    criteria: rubric.criteria.map((c) => (c.id === id ? { ...c, expectations: { ...c.expectations, p4: text } } : c)),
+  };
+}
+
+const gapVerdict = JSON.stringify({ status: 'gap', cited_refs: [], rationale: 'Nothing at the bar.', missing: 'More.' });
 
 function insertStandup(date: string, yesterday: string): number {
   return Number(
@@ -298,7 +347,7 @@ describe('collectEvidence', () => {
     const outOfRange = insertStandup('2023-12-31', 'Out of range.');
     db.prepare('INSERT INTO slack_messages (captured_at, channel, sender, text, dedupe_hash) VALUES (?, ?, ?, ?, ?)')
       .run(at('2024-09-02'), 'eng', 'Pat Lee', 'Thanks for unblocking the release!', 'review-test-1');
-    const ev = collectEvidence(RANGE);
+    const ev = collectEvidence(RANGE).items;
     expect(ev.standups.map((i) => i.key)).toEqual([String(inRange)]);
     expect(ev.slack_signals).toHaveLength(1);
     expect(ev.slack_signals[0].text).toMatch(/^From Pat Lee \(not me\)/);
@@ -309,6 +358,227 @@ describe('collectEvidence', () => {
 
   it('refuses path traversal through an ai_usage_wins ref', () => {
     expect(getEvidenceItem('ai_usage_wins:../../etc/passwd')).toBeNull();
+  });
+
+  it('reads merged PRs from GitHub as the configured user, cleaned and resolvable by ref', () => {
+    const merged = [
+      pr({ nwo: 'example-org/widget-studio', number: 12, title: 'Add the widget cache', body: '<!-- template -->\n## What\nCaches widgets.\n![shot](x.png)' }),
+      pr({ nwo: 'example-org/widget.tools', number: 7, mergedAt: '2024-05-01T09:00:00Z' }),
+    ];
+    gh.getMergedPrs.mockReturnValue(merged);
+    gh.getMergedPr.mockImplementation((nwo: string, n: number) => merged.find((p) => p.nwo === nwo && p.number === n) ?? null);
+
+    const { items, notes } = collectEvidence(RANGE, ['prs']);
+    expect(gh.getMergedPrs).toHaveBeenCalledWith('2024-01-01', '2024-12-31', 'testuser');
+    expect(notes.prs).toBeUndefined();
+    expect(items.prs.map((i) => i.ref)).toEqual(['prs:example-org.widget-studio.12', 'prs:example-org.widget.tools.7']);
+    const first = items.prs[0];
+    expect(first.title).toBe('PR example-org/widget-studio#12: Add the widget cache');
+    expect(first.text).toMatch(/^Merged 2024-03-04 in example-org\/widget-studio, authored by me: Add the widget cache\n/);
+    expect(first.text).toContain('Caches widgets.');
+    expect(first.text).not.toMatch(/template|!\[/);
+    expect(first.external_url).toBe('https://github.com/example-org/widget-studio/pull/12');
+
+    // A dotted repo name parses back, and a PR that is gone does not resolve.
+    for (const i of items.prs) expect(getEvidenceItem(i.ref)?.text).toBe(i.text);
+    expect(getEvidenceItem('prs:example-org.widget-studio.13')).toBeNull();
+  });
+
+  it('says why PRs are missing when gh fails, instead of scoring as if there were none to find', async () => {
+    gh.getMergedPrs.mockImplementation(() => {
+      throw new Error('gh: not logged in');
+    });
+    const r = await scoreReview({ rubric, ...RANGE, chatFn: async () => gapVerdict });
+    const prs = r.criteria.find((c) => c.criterion_id === 'scope')!.sources.find((s) => s.source === 'prs')!;
+    expect(prs.count).toBe(0);
+    expect(prs.note).toMatch(/could not be read from GitHub \(gh: not logged in\)/);
+  });
+
+  it('rolls a project up from linked and name-matched samples, Slack, standups and PRs', () => {
+    const pid = insertProject('widget-studio', 'Widget Studio', '2023-06-01');
+    const samples = [
+      insertSample('2024-02-01T10:00:00Z', { window_title: 'Widget Studio - Editor - Google Chrome - Work' }),
+      insertSample('2024-02-01T10:00:15Z', { window_title: 'Widget Studio - Editor' }),
+      insertSample('2024-05-01T10:00:00Z', { window_title: 'Widget Studio - Editor', url: 'https://example.com/widget-studio/settings?tab=1' }),
+      insertSample('2024-03-01T10:00:00Z', { window_title: 'Scratch notes' }),
+      insertSample('2024-03-02T10:00:00Z', { window_title: 'Inbox' }),
+    ];
+    db.prepare("INSERT INTO project_links (project_id, kind, external_id, created_at) VALUES (?, 'sample', ?, ?)")
+      .run(pid, String(samples[3]), Date.now());
+    db.prepare('INSERT INTO slack_messages (captured_at, channel, sender, text, reply_count, dedupe_hash) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(at('2024-04-02'), 'widgets', 'Pat Lee', 'Shipped the widget-studio export flow behind a flag; can someone on the platform team review the API shape?', 4, 'review-test-rollup');
+    const standup = insertStandup('2024-04-03', 'Paired on Widget Studio onboarding.');
+    gh.getMergedPrs.mockReturnValue([pr({ nwo: 'example-org/widget_studio', number: 3, title: 'Export flow' })]);
+
+    const { items } = collectEvidence(RANGE, ['projects', 'slack_signals']);
+    const p = items.projects.find((i) => i.key === String(pid))!;
+    expect(p.ref).toBe(`projects:${pid}`);
+    expect(p.store).toBe('rollup');
+    expect(p.date).toBe('2024-02-01T10:00:00.000Z');
+    expect(p.date_end).toBe('2024-05-01T10:00:00.000Z');
+    expect(p.weight).toBeGreaterThan(0);
+    expect(p.text).toContain('Captured activity 2024-01-01 to 2024-12-31:');
+    expect(p.text).toContain('about 1 min on 3 days (2024-02-01 to 2024-05-01), 80% of all captured screen time');
+    expect(p.text).toContain('4 screen samples: 1 linked to the project by hand');
+    expect(p.text).toContain('Most-seen windows: "Widget Studio - Editor" (3), "Scratch notes" (1)');
+    expect(p.text).toContain('Most-visited pages: example.com/widget-studio/settings (1)');
+    expect(p.text).toMatch(/Slack: 1 captured message mentioning it \(0 sent by me\), mostly in widgets \(1\)\. Busiest threads: "Shipped the widget-studio export flow.*" \(4 replies\)/);
+    expect(p.text).toMatch(/Standups mentioning it: 1\. 2024-04-03: "Paired on Widget Studio onboarding\."/);
+    expect(p.text).toContain('Merged PRs that match it: 1, for example example-org/widget_studio#3 "Export flow"');
+    expect(items.slack_signals.find((i) => i.text.includes('export flow'))?.text).toMatch(/About project: Widget Studio$/);
+    // Re-reading the ref recomputes the rollup over all captured time.
+    expect(getEvidenceItem(p.ref)?.title).toBe('Project: Widget Studio');
+
+    db.prepare('DELETE FROM project_links WHERE project_id = ?').run(pid);
+    db.prepare('DELETE FROM projects WHERE id = ?').run(pid);
+    for (const id of samples) db.prepare('DELETE FROM samples WHERE id = ?').run(id);
+    db.prepare("DELETE FROM slack_messages WHERE dedupe_hash = 'review-test-rollup'").run();
+    db.prepare('DELETE FROM standups WHERE id = ?').run(standup);
+  });
+
+  it('rolls up commits and screen time per repo found among captured file paths, once per rebased copy', () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'apotheosis-repo-'));
+    const env = { ...process.env, GIT_AUTHOR_DATE: '2024-03-01T12:00:00Z', GIT_COMMITTER_DATE: '2024-03-01T12:00:00Z' };
+    const run = (cmd: string, extra: Record<string, string> = {}) =>
+      execSync(`git -c commit.gpgsign=false ${cmd}`, { cwd: repo, env: { ...env, ...extra }, stdio: 'ignore' });
+    run('init -q');
+    run('config user.email dev@example.com');
+    run('config user.name Dev');
+    fs.writeFileSync(path.join(repo, 'cache.ts'), 'export {};\n');
+    run('add cache.ts');
+    run('commit -qm "Add the widget cache"');
+    // A rebased copy keeps its author date and subject: one commit, not two.
+    run('checkout -qb copy');
+    run('commit -q --amend --no-edit', { GIT_COMMITTER_DATE: '2024-03-02T12:00:00Z' });
+    const sample = insertSample('2024-03-01T12:05:00Z', { window_title: 'cache.ts', document_path: path.join(repo, 'cache.ts') });
+
+    const { items } = collectEvidence(RANGE, ['code_time']);
+    const c = items.code_time.find((i) => i.key === path.basename(repo))!;
+    expect(c.ref).toBe(`code_time:${path.basename(repo)}`);
+    expect(c.text).toContain('- 1 commit authored by me');
+    expect(c.text).toContain('Commit subjects: Add the widget cache');
+    expect(c.text).toContain('about 0 min on 1 day in files inside the checkout');
+
+    db.prepare('DELETE FROM samples WHERE id = ?').run(sample);
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+});
+
+describe('expectationStatements', () => {
+  it('splits list items, else paragraphs, and leaves a single statement whole', () => {
+    expect(expectationStatements('- I lead rollouts\n- I mentor\n  engineers on other teams')).toEqual([
+      'I lead rollouts',
+      'I mentor engineers on other teams',
+    ]);
+    expect(expectationStatements('I lead rollouts.\n\n\nI mentor\nengineers.')).toEqual(['I lead rollouts.', 'I mentor engineers.']);
+    expect(expectationStatements('I lead rollouts.')).toEqual([]);
+    expect(expectationStatements(null)).toEqual([]);
+  });
+});
+
+describe('per-statement scoring', () => {
+  const BAR = 'I lead cross-team rollouts.\n\nI mentor engineers on other teams.';
+
+  it('judges each statement under the citation rules, and holds the criterion below met unless all are', async () => {
+    const r2 = withTarget('role_focus', BAR);
+    const a = insertStandup('2024-02-05', 'Led the cross-team migration to the new build system for 4 teams.');
+    const b = insertStandup('2024-07-10', 'Led the cross-team rollout of the release checklist for 3 teams.');
+    const chatFn = vi.fn(async (m: OllamaChatMessage[]) => {
+      if (criterionOf(m) !== 'Role Focus') return gapVerdict;
+      expect(m[1].content).toContain('1. I lead cross-team rollouts.\n2. I mentor engineers on other teams.');
+      expect(m[0].content).toContain('"statements": [{"n": 1');
+      return JSON.stringify({
+        status: 'met',
+        cited_refs: [],
+        rationale: 'Led rollouts across teams.',
+        missing: 'Mentoring outside the team.',
+        statements: [
+          { n: 1, status: 'met', cited_refs: [`standups:${a}`, `standups:${b}`] },
+          { n: 2, status: 'partial', cited_refs: ['standups:999999'] },
+        ],
+      });
+    });
+    const role = async () => (await scoreReview({ rubric: r2, ...RANGE, chatFn })).criteria.find((c) => c.criterion_id === 'role_focus')!;
+
+    const c = await role();
+    expect(c.bullets).toEqual([
+      { text: 'I lead cross-team rollouts.', status: 'met', refs: [`standups:${a}`, `standups:${b}`] },
+      // Its only citation was invented, so it has nothing behind it.
+      { text: 'I mentor engineers on other teams.', status: 'unmet', refs: [] },
+    ]);
+    expect(c.status).toBe('partial');
+    expect(c.rationale).toMatch(/^Held at partial: not every statement of the bar is met\./);
+    // Statement refs count as the criterion's citations even when the top-level list is empty.
+    expect(c.cited.map((i) => i.ref).sort()).toEqual([`standups:${a}`, `standups:${b}`].sort());
+    expect(c.rejected_citations).toEqual(['standups:999999']);
+
+    const again = await role();
+    expect(again.cached).toBe(true);
+    expect(again.bullets).toEqual(c.bullets);
+    db.prepare('DELETE FROM standups WHERE id IN (?, ?)').run(a, b);
+  });
+
+  it('holds a statement at partial when its citations do not span the sustained-behavior window', async () => {
+    const a = insertStandup('2024-02-01', 'Led the incident review.');
+    const chatFn = async (m: OllamaChatMessage[]) =>
+      criterionOf(m) !== 'Role Focus'
+        ? gapVerdict
+        : JSON.stringify({
+            status: 'partial', cited_refs: [], rationale: 'Some.', missing: 'More.',
+            statements: [{ n: 1, status: 'met', cited_refs: [`standups:${a}`] }, { n: 2, status: 'unmet', cited_refs: [] }],
+          });
+    const c = (await scoreReview({ rubric: withTarget('role_focus', BAR), ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(c.bullets!.map((x) => x.status)).toEqual(['partial', 'unmet']);
+    db.prepare('DELETE FROM standups WHERE id = ?').run(a);
+  });
+
+  it('shows no markers when the model skips a statement, and all unmet when there is nothing to cite', async () => {
+    const r2 = withTarget('role_focus', BAR);
+    const empty = (await scoreReview({ rubric: r2, ...RANGE, chatFn: async () => gapVerdict })).criteria.find((c) => c.criterion_id === 'role_focus')!;
+    expect(empty.decided_by).toBe('rule');
+    expect(empty.bullets!.map((x) => x.status)).toEqual(['unmet', 'unmet']);
+
+    const a = insertStandup('2024-02-05', 'Led the cross-team migration.');
+    const chatFn = async (m: OllamaChatMessage[]) =>
+      criterionOf(m) !== 'Role Focus'
+        ? gapVerdict
+        : JSON.stringify({
+            status: 'partial', cited_refs: [`standups:${a}`], rationale: 'Some.', missing: 'More.',
+            statements: [{ n: 1, status: 'met', cited_refs: [`standups:${a}`] }],
+          });
+    const c = (await scoreReview({ rubric: r2, ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(c.status).toBe('partial');
+    expect(c.bullets).toBeNull();
+    // A single-statement bar never gets markers.
+    const single = (await scoreReview({ rubric, ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(single.bullets).toBeNull();
+    db.prepare('DELETE FROM standups WHERE id = ?').run(a);
+  });
+});
+
+describe('evidence selection', () => {
+  it('shows the busiest project even when many quiet ones compete for the quota', async () => {
+    const quiet = Array.from({ length: 60 }, (_, i) =>
+      insertProject(`quiet-${i}`, `Quiet ${i}`, new Date(Date.UTC(2024, 0, 2 + i * 5)).toISOString())
+    );
+    const busy = insertProject('busy-board', 'Busy Board', '2023-01-01');
+    const samples = Array.from({ length: 20 }, (_, i) =>
+      insertSample(new Date(Date.UTC(2024, 5, 1, 9, 0, i * 15)).toISOString(), { window_title: 'Busy Board - Planning' })
+    );
+    let shown: string[] = [];
+    await scoreReview({
+      rubric,
+      ...RANGE,
+      chatFn: async (m) => {
+        if (criterionOf(m) === 'Role Focus') shown = shownRefs(m);
+        return gapVerdict;
+      },
+    });
+    expect(shown.filter((r) => r.startsWith('projects:'))).toHaveLength(40);
+    expect(shown).toContain(`projects:${busy}`);
+
+    for (const id of [...quiet, busy]) db.prepare('DELETE FROM projects WHERE id = ?').run(id);
+    for (const id of samples) db.prepare('DELETE FROM samples WHERE id = ?').run(id);
   });
 });
 
