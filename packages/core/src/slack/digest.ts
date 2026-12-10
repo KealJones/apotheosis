@@ -23,6 +23,7 @@ import {
   loadMessages,
 } from '../commitments/detectors/slackMessages.js';
 import * as ollama from '../llm/ollama.js';
+import { activeModel, generate } from '../llm/generate.js';
 import { readUserConfig } from '../userConfig.js';
 
 export const DIGEST_VERSION = 'v2';
@@ -129,7 +130,7 @@ export function parseDigest(raw: string): ThreadDigest {
 export type DigestChat = (messages: ollama.OllamaChatMessage[]) => Promise<string>;
 
 const defaultChat: DigestChat = (messages) =>
-  ollama.chat(messages, { format: 'json', think: false, options: { temperature: 0, num_predict: 500 } });
+  generate(messages, { format: 'json', think: false, options: { temperature: 0, num_predict: 500 } });
 
 export interface DigestRunOptions {
   now?: number;
@@ -160,7 +161,7 @@ export async function runSlackDigest(opts: DigestRunOptions = {}): Promise<Diges
   const db = getDb();
   const ro = opts.db ?? db;
   const cache = opts.cache ?? openDetectorCache(db, now);
-  const model = opts.model ?? ollama.getOllamaModel();
+  const model = opts.model ?? activeModel();
   const chat = opts.chat ?? defaultChat;
   const id = loadIdentity();
 

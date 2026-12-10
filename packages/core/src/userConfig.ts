@@ -16,6 +16,29 @@ export interface UserConfig {
    */
   work_patterns?: string[];
   keep_meeting_audio?: boolean;
+  copilot?: {
+    /**
+     * Markdown file the live meeting copilot (/copilot in the web app) hands Claude as
+     * context: your evidence, talking points, and likely objections. Defaults to
+     * `copilot-brief.md` in the data dir. Lives outside the repo because it is private.
+     */
+    brief_path?: string;
+  };
+  /**
+   * Which model runs everything that needs one (meeting summaries, Slack classification and
+   * digests, the copilot's suggestion cards, review scoring). "local" (default): the local
+   * Ollama model, nothing leaves the machine. "claude": your Claude subscription through the
+   * installed `claude` CLI. Lookup features (verified meeting links, research cards, the
+   * fact-check chat) only run on "claude".
+   */
+  model_provider?: 'local' | 'claude';
+  claude?: {
+    /**
+     * Servers from `~/.mcp.json` Claude may use for read-only lookups, by name. The SDK
+     * doesn't load that file on its own. Defaults to github, sourcegraph, atlassian.
+     */
+    mcp_servers?: string[];
+  };
   slack?: {
     /**
      * Opt-in. When true, the scheduled detector pass has the local model write a short digest
@@ -26,6 +49,15 @@ export interface UserConfig {
     /** Case-insensitive regexes; matching messages are ignored everywhere (bot noise). */
     ignore_patterns?: string[];
   };
+}
+
+/** Merges `patch` into user-config.json (top-level keys replaced) and returns the result. */
+export function updateUserConfig(patch: Partial<UserConfig>): UserConfig {
+  const next = { ...readUserConfig(), ...patch };
+  const file = path.join(getDataDir(), 'user-config.json');
+  fs.writeFileSync(file + '.tmp', JSON.stringify(next, null, 2) + '\n');
+  fs.renameSync(file + '.tmp', file);
+  return next;
 }
 
 /** Re-read on every call (it's tiny) so edits apply without a restart. Missing/corrupt → {}. */

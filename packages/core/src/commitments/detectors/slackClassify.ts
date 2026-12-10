@@ -8,6 +8,7 @@
  *                             → slack_ask and slack_unanswered share one call
  */
 import * as ollama from '../../llm/ollama.js';
+import { activeModel, generate } from '../../llm/generate.js';
 import type { DetectorCache } from '../types.js';
 import { normalize, ownText, type Directedness, type SlackIdentity, type SlackMessage } from './slackMessages.js';
 
@@ -238,14 +239,14 @@ export interface ClassifierDeps {
   cache: DetectorCache;
   /** Defaults to the real Ollama client, JSON mode, thinking off. */
   chat?: ChatFn;
-  /** Part of the cache key. Defaults to getOllamaModel(). */
+  /** Part of the cache key. Defaults to activeModel(). */
   model?: string;
 }
 
 /** chat()'s default 120s timeout: a ~1.2k-token prompt measured 4s idle but 30s+ when other
  *  Ollama clients were busy, and a timed-out call is wasted work (never cached). */
 export const defaultChat: ChatFn = (messages) =>
-  ollama.chat(messages, { format: 'json', think: false, options: { temperature: 0, num_predict: 400 } });
+  generate(messages, { format: 'json', think: false, options: { temperature: 0, num_predict: 400 } });
 
 export type Direction = 'outbound' | 'inbound';
 
@@ -263,7 +264,7 @@ export async function classify(
   prompt: () => ollama.OllamaChatMessage[],
   deps: ClassifierDeps,
 ): Promise<Classification> {
-  const key = cacheKey(direction, m, deps.model ?? ollama.getOllamaModel());
+  const key = cacheKey(direction, m, deps.model ?? activeModel());
   const hit = deps.cache.get(key);
   if (hit) return JSON.parse(hit) as Classification;
   const result = parseClassification(await (deps.chat ?? defaultChat)(prompt()), ownText(m.text));
