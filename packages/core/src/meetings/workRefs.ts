@@ -58,17 +58,16 @@ export function meetingWorkRefs(meetingId: number): MeetingWorkRefs {
     .all(meetingId) as { text: string }[];
   const samples = db
     .prepare(
-      `SELECT window_title, url, ocr_text, visible_text FROM samples
+      `SELECT window_title, url, ocr_text FROM samples
        WHERE taken_at BETWEEN ? AND ? ORDER BY taken_at`
     )
     .all(meeting.started_at, meeting.ended_at ?? Math.floor(Date.now() / 1000)) as {
     window_title: string | null;
     url: string | null;
     ocr_text: string | null;
-    visible_text: string | null;
   }[];
   return extractWorkRefs([
     ...transcript.map((t) => t.text),
-    ...samples.flatMap((s) => [s.window_title ?? '', s.url ?? '', s.ocr_text ?? '', s.visible_text ?? '']),
+    ...samples.flatMap((s) => [s.window_title ?? '', s.url ?? '', s.ocr_text ?? '']),
   ]);
 }

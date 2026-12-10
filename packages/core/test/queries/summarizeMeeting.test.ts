@@ -89,7 +89,7 @@ describe('summarize_meeting', () => {
     if ('error' in result) throw new Error(`expected success, got error: ${result.error}`);
     expect(result.cached).toBe(false);
     expect(result.summary.tldr).toContain('accessibility');
-    expect(result.summary.action_items).toEqual([{ text: 'Follow up on palette contrast', owner: 'me' }]);
+    expect(result.summary.action_items).toEqual([{ text: 'Follow up on palette contrast', owner: 'me', confidence: 0.9 }]);
     expect(result.model).toBeTruthy();
 
     const row = getDb().prepare('SELECT summary, summary_model, summary_generated_at, action_items FROM meetings WHERE id = ?').get(2) as {
@@ -98,7 +98,7 @@ describe('summarize_meeting', () => {
     expect(row.summary).toBeTruthy();
     expect(row.summary_model).toBeTruthy();
     expect(row.summary_generated_at).toBeTypeOf('number');
-    expect(JSON.parse(row.action_items)).toEqual([{ text: 'Follow up on palette contrast', owner: 'me' }]);
+    expect(JSON.parse(row.action_items)).toEqual([{ text: 'Follow up on palette contrast', owner: 'me', confidence: 0.9 }]);
   });
 
   it('does NOT call Ollama again on a subsequent call without force', async () => {

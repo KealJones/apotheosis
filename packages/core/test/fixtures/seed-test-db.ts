@@ -187,9 +187,12 @@ function runSchema(db: DatabaseSync): void {
       ended_ms INTEGER NOT NULL,
       channel TEXT NOT NULL,
       speaker TEXT,
-      text TEXT NOT NULL
+      text TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'asr',
+      caption_key TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_meeting_segments_meeting ON meeting_segments(meeting_id, started_ms);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_meeting_segments_caption ON meeting_segments(meeting_id, caption_key) WHERE caption_key IS NOT NULL;
 
     -- FTS5 virtual table for full-text search across meeting transcripts
     CREATE VIRTUAL TABLE IF NOT EXISTS meeting_segments_fts USING fts5(
