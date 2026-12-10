@@ -5,15 +5,13 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { exportPacketAction, scoreReviewAction, type ReviewParams } from "@/app/review/actions";
 import { Button } from "@/components/ui/button";
+import { NativeSelect } from "@/components/ui/native-select";
 
 interface LevelOption {
   id: string;
   code: string;
   title: string;
 }
-
-const selectClass =
-  "h-8 rounded-lg border border-input bg-transparent px-2 text-sm dark:bg-input/30 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none";
 
 /** Current/target level pickers, backed by URL params so a review is linkable. */
 export function LevelPickers({ levels, current, target }: { levels: LevelOption[]; current: string; target: string }) {
@@ -30,18 +28,18 @@ export function LevelPickers({ levels, current, target }: { levels: LevelOption[
   const picker = (key: "current" | "target", label: string, value: string) => (
     <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
       {label}
-      <select className={selectClass} value={value} onChange={(e) => set(key, e.target.value)} aria-label={`${label} level`}>
+      <NativeSelect value={value} onChange={(e) => set(key, e.target.value)} aria-label={`${label} level`}>
         {levels.map((l) => (
           <option key={l.id} value={l.id}>
             {l.code} {l.title}
           </option>
         ))}
-      </select>
+      </NativeSelect>
     </label>
   );
 
   return (
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-2">
       {picker("current", "Current", current)}
       <span className="text-muted-foreground">&rarr;</span>
       {picker("target", "Target", target)}

@@ -5,19 +5,15 @@ import { ChevronDownIcon, ImageOffIcon } from "lucide-react";
 import type { TimelineSession } from "@apotheosis/core";
 
 import { deleteSampleAction, linkSampleToProjectAction } from "@/app/timeline/actions";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Separator } from "@/components/ui/separator";
+import { ListItem } from "@/components/ui/list";
+import { NativeSelect } from "@/components/ui/native-select";
+import { formatTime } from "@/lib/date";
 
 interface ProjectOption {
   slug: string;
   name: string;
-}
-
-function formatTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
 export function SessionItem({
@@ -55,34 +51,31 @@ export function SessionItem({
   }
 
   return (
-    <Card>
+    <ListItem className="p-0">
       <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleTrigger className="group flex w-full items-center justify-between gap-3 px-4 py-3 text-left">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-              {formatTime(session.start)} &ndash; {formatTime(session.end)}
-            </span>
-            <span className="truncate text-sm font-medium">
-              {session.app_name ?? "Unknown app"}
-            </span>
+        <CollapsibleTrigger className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors outline-none hover:bg-accent/50 focus-visible:bg-accent/50 data-panel-open:bg-accent/30">
+          <span className="w-36 shrink-0 text-xs text-muted-foreground tabular-nums">
+            {formatTime(session.start)} &ndash; {formatTime(session.end)}
+          </span>
+          <span className="flex min-w-0 flex-1 items-baseline gap-2">
+            <span className="shrink-0 text-sm font-medium">{session.app_name ?? "Unknown app"}</span>
             {session.window_titles[0] && (
               <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                 {session.window_titles[0]}
               </span>
             )}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Badge variant="outline">{session.duration_min}m</Badge>
-            <Badge variant="secondary">{session.sample_count} samples</Badge>
-            <ChevronDownIcon className="size-4 text-muted-foreground transition-transform group-data-panel-open:rotate-180" />
-          </div>
+          </span>
+          <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground tabular-nums">
+            <span className="w-10 text-right">{session.duration_min}m</span>
+            <span className="hidden w-20 text-right md:inline">{session.sample_count} samples</span>
+            <ChevronDownIcon className="size-4 transition-transform group-data-panel-open:rotate-180" />
+          </span>
         </CollapsibleTrigger>
 
         <CollapsibleContent>
-          <Separator />
-          <CardContent className="flex flex-col gap-4 pt-4">
+          <div className="flex flex-col gap-4 border-t bg-muted/20 px-4 py-4">
             <div className="grid gap-4 md:grid-cols-[220px_1fr]">
-              <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg border border-border bg-muted">
+              <div className="flex aspect-video items-center justify-center overflow-hidden rounded-lg border bg-muted">
                 {session.screenshot_exists && session.representative_sample_id != null ? (
                   // eslint-disable-next-line @next/next/no-img-element -- served from our own route handler, not a static asset
                   <img
@@ -139,7 +132,7 @@ export function SessionItem({
                       {session.events.slice(0, 6).map((e) => (
                         <li key={e.id} className="truncate text-xs text-muted-foreground">
                           {formatTime(e.time)} &middot; {e.event_type}
-                          {e.document_path ? ` — ${e.document_path}` : ""}
+                          {e.document_path ? ` · ${e.document_path}` : ""}
                         </li>
                       ))}
                     </ul>
@@ -148,21 +141,20 @@ export function SessionItem({
               </div>
             </div>
 
-            <Separator />
-
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 border-t pt-4">
               {projects.length > 0 && (
                 <>
-                  <select
-                    className="h-8 rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  <NativeSelect
+                    size="sm"
                     value={projectSlug}
                     onChange={(e) => setProjectSlug(e.target.value)}
                     disabled={isPending}
+                    aria-label="Project"
                   >
                     {projects.map((p) => (
                       <option key={p.slug} value={p.slug}>{p.name}</option>
                     ))}
-                  </select>
+                  </NativeSelect>
                   <Button size="sm" variant="outline" onClick={handleLink} disabled={isPending}>
                     Link to project (evidence)
                   </Button>
@@ -173,9 +165,9 @@ export function SessionItem({
               </Button>
               {message && <span className="text-xs text-muted-foreground">{message}</span>}
             </div>
-          </CardContent>
+          </div>
         </CollapsibleContent>
       </Collapsible>
-    </Card>
+    </ListItem>
   );
 }

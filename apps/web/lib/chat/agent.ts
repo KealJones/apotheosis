@@ -9,8 +9,9 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { cleanEnv, findClaudeCli, mcpServerPath, repoRoot } from "@/lib/chat/env";
-import { isReadOnlyTool, type ChatEvent } from "@/lib/chat/protocol";
+import { cleanEnv, findClaudeCli, repoRoot } from "@/lib/chat/env";
+import { apotheosisMcpServer, connectorMcpServers } from "@/lib/data";
+import { isReadOnlyConnectorTool, isReadOnlyTool, type ChatEvent } from "@/lib/chat/protocol";
 
 /**
  * Pending write-tool confirmations, keyed by requestId. Kept on globalThis
@@ -36,6 +37,12 @@ interface RunTurnArgs {
   sessionId?: string;
   signal: AbortSignal;
   emit: (event: ChatEvent) => void;
+  /**
+   * Meeting copilot mode: Opus, the user's own MCP servers and connectors (user
+   * settings), connector lookups auto-approved, and this text (brief, recent work,
+   * live transcript) appended to the system prompt.
+   */
+  copilotContext?: string;
 }
 
 /**
@@ -47,7 +54,9 @@ interface RunTurnArgs {
  * the stdio server with "MCP server blocked by enterprise policy", while the
  * installed CLI registers it. See tasks/notes/b7-agent-sdk-spike.md.
  */
-export async function runTurn({ prompt, sessionId, signal, emit }: RunTurnArgs): Promise<void> {
+export async function runTurn({ prompt, sessionId, signal, emit, copilotContext }: RunTurnArgs): Promise<void> {
+  const copilot = copilotContext !== undefined;
+  const readOnly = (name: string) => isReadOnlyTool(name) || (copilot && isReadOnlyConnectorTool(name));
   const cli = findClaudeCli();
   if (!cli) throw new ClaudeCliNotFoundError("Could not find the `claude` CLI.");
 
@@ -68,7 +77,7 @@ export async function runTurn({ prompt, sessionId, signal, emit }: RunTurnArgs):
     const allow = (reason: string) => ({
       hookSpecificOutput: { hookEventName: "PreToolUse" as const, permissionDecision: "allow" as const, permissionDecisionReason: reason },
     });
-    if (isReadOnlyTool(input.tool_name)) return allow("read-only tool");
+    if (readOnly(input.tool_name)) return allow("read-only tool");
 
     const requestId = randomUUID();
     const toolCallId = toolUseID ?? input.tool_use_id;
@@ -115,28 +124,23 @@ export async function runTurn({ prompt, sessionId, signal, emit }: RunTurnArgs):
       env: cleanEnv(),
       abortController,
       resume: sessionId,
-      settingSources: ["project"],
+      settingSources: copilot ? ["user", "project"] : ["project"],
+      ...(copilot ? { model: "opus" } : {}),
       skills: "all",
       // No shell, no file writes, no web. Everything the chat needs goes
       // through the Apotheosis MCP server.
       tools: ["Read", "Glob", "Grep", "Skill", "ToolSearch"],
-      strictMcpConfig: true,
+      strictMcpConfig: !copilot,
       mcpServers: {
-        apotheosis: {
-          type: "stdio",
-          command: process.execPath,
-          args: [mcpServerPath()],
-          // Blocks startup until connected so the tools exist on turn 1
-          // (this was the spike's "stuck pending" failure) and skips the
-          // ToolSearch round-trip.
-          alwaysLoad: true,
-          ...(process.env.DATA_DIR ? { env: { DATA_DIR: process.env.DATA_DIR } } : {}),
-        },
+        ...(copilot ? connectorMcpServers() : {}),
+        // The always-on HTTP server. Spawning dist/server.js over stdio no longer works:
+        // it listens on a fixed port, which the LaunchAgent copy already holds.
+        apotheosis: apotheosisMcpServer(),
       },
       permissionMode: "default",
       hooks: { PreToolUse: [{ hooks: [gate], timeout: 60 * 60 }] },
       canUseTool: async (name, toolInput, { toolUseID }) =>
-        isReadOnlyTool(name) || approved.has(toolUseID)
+        readOnly(name) || approved.has(toolUseID)
           ? { behavior: "allow", updatedInput: toolInput }
           : { behavior: "deny", message: "Not approved in the chat UI." },
       // Draws on the user's Claude subscription, not API billing: keep it lean.
@@ -145,8 +149,9 @@ export async function runTurn({ prompt, sessionId, signal, emit }: RunTurnArgs):
       systemPrompt: {
         type: "preset",
         preset: "claude_code",
-        append:
-          "You are the chat panel inside the Apotheosis dashboard. Answer from the user's captured data via the mcp__apotheosis__* tools; never guess. Be concise.",
+        append: copilot
+          ? `You are the user's live meeting copilot, answering on a second screen while they talk. Fact-check, pull up PRs, tickets, docs and captured activity with the apotheosis tools and the user's connectors (GitHub, Jira, Confluence, Google Drive, Sourcegraph). Never guess: cite what you found with links. Lead with a one-line answer they can say out loud, then the evidence. Very short. Never use em-dashes.\n\n${copilotContext}`
+          : "You are the chat panel inside the Apotheosis dashboard. Answer from the user's captured data via the mcp__apotheosis__* tools; never guess. Be concise.",
       },
     },
   });

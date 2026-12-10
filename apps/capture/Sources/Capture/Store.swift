@@ -500,7 +500,9 @@ final class Store {
     func fetchSegments(meetingId: Int64) -> [EchoFilter.Segment] {
         var rows: [EchoFilter.Segment] = []
         queue.sync {
-            let sql = "SELECT id, started_ms, ended_ms, channel, text FROM meeting_segments WHERE meeting_id = ? ORDER BY started_ms;"
+            // Speech-to-text rows only (speaker is NULL). Meet caption rows (apps/meet-captions)
+            // name their speaker and have no echo, so the echo filter must never delete them.
+            let sql = "SELECT id, started_ms, ended_ms, channel, text FROM meeting_segments WHERE meeting_id = ? AND speaker IS NULL ORDER BY started_ms;"
             var stmt: OpaquePointer?
             guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
             defer { sqlite3_finalize(stmt) }

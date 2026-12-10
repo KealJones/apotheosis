@@ -334,6 +334,19 @@ function runMigrations(db: Db): void {
     END;
   `);
 
+  // Meet live captions as a second transcript source (apps/meet-captions extension, through
+  // the MCP server's /captions endpoint). Caption rows carry the speaker's name and no echo;
+  // readers prefer them when a meeting has any. caption_key is the extension's id for one
+  // caption line, so a line Meet keeps refining is updated in place.
+  for (const col of [`source TEXT NOT NULL DEFAULT 'asr'`, 'caption_key TEXT']) {
+    try {
+      db.exec(`ALTER TABLE meeting_segments ADD COLUMN ${col};`);
+    } catch {
+      // Column already exists — ignore
+    }
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_meeting_segments_caption ON meeting_segments(meeting_id, caption_key) WHERE caption_key IS NOT NULL;`);
+
   // Per-line items within a standup's yesterday/today/blockers sections (C3 standup
   // carryover detector). Populated by logStandup() going forward; backfillStandupItems()
   // fills in standups written before this table existed. commitment_id is reserved for a

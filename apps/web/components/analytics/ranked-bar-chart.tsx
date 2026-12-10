@@ -36,17 +36,17 @@ export function RankedBarChart({ data, unit, valueLabel, emptyLabel, height }: R
         <XAxis
           type="number"
           stroke="var(--muted-foreground)"
-          fontSize={11}
+          fontSize={12}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
-          label={{ value: unit, position: "insideBottom", offset: -4, fill: "var(--muted-foreground)", fontSize: 11 }}
+          label={{ value: unit, position: "insideBottom", offset: -4, fill: "var(--muted-foreground)", fontSize: 12 }}
         />
         <YAxis
           type="category"
           dataKey="label"
           width={140}
           stroke="var(--muted-foreground)"
-          fontSize={11}
+          fontSize={12}
           tickLine={false}
           axisLine={false}
         />

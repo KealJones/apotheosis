@@ -11,7 +11,8 @@
 import { createHash } from 'crypto';
 import { z } from 'zod';
 import { ensureReviewScoreCache, getDb } from '../db.js';
-import * as ollama from '../llm/ollama.js';
+import type * as ollama from '../llm/ollama.js';
+import { activeModel, generate, modelUnavailableReason } from '../llm/generate.js';
 import {
   collectEvidence,
   itemFingerprint,
@@ -298,13 +299,13 @@ export async function scoreReview(opts: ScoreReviewOptions = {}): Promise<Review
   const until = dayBound(opts.until ?? new Date().toISOString(), 'end');
   if (since > until) throw new Error(`Range start ${since} is after its end ${until}.`);
 
-  const model = opts.model ?? (opts.chatFn ? 'injected' : ollama.getOllamaModel());
+  const model = opts.model ?? (opts.chatFn ? 'injected' : activeModel('smart'));
   const chatFn =
     opts.chatFn ??
     // think:false because qwen3.5:9b's reasoning pass took over 120s per criterion vs ~40s without.
     // temperature 0 because at the default, the same evidence flipped role_focus met/gap/partial across runs.
     ((messages: ollama.OllamaChatMessage[]) =>
-      ollama.chat(messages, { format: 'json', numCtx: NUM_CTX, think: false, temperature: 0, timeoutMs: 300_000 }));
+      generate(messages, { format: 'json', numCtx: NUM_CTX, think: false, temperature: 0, timeoutMs: 300_000, tier: 'smart' }));
 
   const db = getDb();
   ensureReviewScoreCache(db);
@@ -318,11 +319,7 @@ export async function scoreReview(opts: ScoreReviewOptions = {}): Promise<Review
     if (opts.chatFn) return true;
     if (!llmChecked) {
       llmChecked = true;
-      if (!(await ollama.isAvailable())) {
-        llmError =
-          `Ollama is not reachable at ${ollama.getOllamaUrl()}. Start it (e.g. \`ollama serve\`, and make sure ` +
-          `model "${ollama.getOllamaModel()}" is pulled) and score again.`;
-      }
+      llmError = await modelUnavailableReason();
     }
     return llmError === null;
   };

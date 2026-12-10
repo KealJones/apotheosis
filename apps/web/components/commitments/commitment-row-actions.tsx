@@ -2,11 +2,10 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { Check, ExternalLink, X } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
+import { NativeSelect } from '@/components/ui/native-select';
 import { resolveCommitmentAction, snoozeCommitmentAction } from '@/app/commitments/actions';
-
-const snoozeSelectClass =
-  'h-7 rounded-lg border border-input bg-transparent px-2 text-xs dark:bg-input/30 focus-visible:ring-3 focus-visible:ring-ring/50 outline-none disabled:cursor-not-allowed disabled:opacity-50';
 
 interface CommitmentRowActionsProps {
   id: number;
@@ -50,16 +49,17 @@ export function CommitmentRowActions({ id, sourceUrl }: CommitmentRowActionsProp
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <Button
-        size="sm"
+        size="xs"
         variant="outline"
         disabled={pending}
         onClick={() => resolve('done', 'Marked done from dashboard')}
       >
+        <Check data-icon="inline-start" />
         Done
       </Button>
 
-      <select
-        className={snoozeSelectClass}
+      <NativeSelect
+        size="xs"
         disabled={pending}
         defaultValue=""
         aria-label="Snooze until"
@@ -75,14 +75,15 @@ export function CommitmentRowActions({ id, sourceUrl }: CommitmentRowActionsProp
         <option value="tomorrow">Tomorrow</option>
         <option value="next monday">Next Monday</option>
         <option value="next week">Next week</option>
-      </select>
+      </NativeSelect>
 
       <Button
-        size="sm"
-        variant="outline"
+        size="xs"
+        variant="ghost"
         disabled={pending}
         onClick={() => resolve('not_a_thing', 'Not a thing (dashboard)')}
       >
+        <X data-icon="inline-start" />
         Not a thing
       </Button>
 
@@ -91,8 +92,9 @@ export function CommitmentRowActions({ id, sourceUrl }: CommitmentRowActionsProp
           href={sourceUrl}
           target="_blank"
           rel="noreferrer"
-          className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+          className={buttonVariants({ variant: 'ghost', size: 'xs' })}
         >
+          <ExternalLink data-icon="inline-start" />
           Open source
         </a>
       )}

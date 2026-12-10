@@ -2,7 +2,11 @@
 
 import { useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { Sparkles } from 'lucide-react';
+import { EmptyState } from '@/components/empty-state';
+import { Markdown } from '@/components/markdown';
 import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { getStandupDraftAction, logStandupAction } from '@/app/standups/actions';
 
@@ -20,7 +24,7 @@ interface StandupPanelProps {
 }
 
 /**
- * Inline standup panel for `/` (C8) - an editable form directly in the panel rather than
+ * Inline standup panel for `/` (C8): an editable form directly in the panel rather than
  * reusing StandupDraftDialog's sheet, per the plan's call: a "glance and edit" panel reads
  * better inline than behind an open-a-sheet step. Reuses the same underlying server actions
  * as the dialog (getStandupDraftAction / logStandupAction from app/standups/actions.ts) so
@@ -70,28 +74,35 @@ export function StandupPanel({ today, initial }: StandupPanelProps) {
 
   if (!loaded) {
     return (
-      <div className="flex flex-col items-start gap-2">
-        <p className="text-sm text-muted-foreground">No standup logged for {today} yet.</p>
-        <Button size="sm" onClick={generateDraft} disabled={pending}>
-          {pending ? 'Generating…' : 'Generate draft'}
-        </Button>
-        {error && <p className="text-xs text-destructive">{error}</p>}
-      </div>
+      <EmptyState
+        title={`No standup for ${today} yet`}
+        description="Draft one from yesterday's captured activity, then edit before saving."
+        className="border-0 py-6"
+        action={
+          <div className="flex flex-col items-center gap-2">
+            <Button size="sm" onClick={generateDraft} disabled={pending}>
+              <Sparkles data-icon="inline-start" />
+              {pending ? 'Generating…' : 'Generate draft'}
+            </Button>
+            {error && <p className="text-xs text-destructive">{error}</p>}
+          </div>
+        }
+      />
     );
   }
 
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="mb-1 text-xs font-medium text-muted-foreground">Yesterday</p>
-        <p className="max-h-24 overflow-y-auto whitespace-pre-line text-sm text-muted-foreground">
-          {yesterday || 'No summary available.'}
-        </p>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-col gap-1.5">
+        <p className="text-xs font-medium text-muted-foreground">Yesterday</p>
+        <div className="max-h-40 overflow-y-auto rounded-lg bg-muted/50 px-3 py-2 text-muted-foreground">
+          {yesterday.trim() ? <Markdown text={yesterday} /> : <p className="text-sm">No summary available.</p>}
+        </div>
       </div>
-      <div>
-        <label htmlFor="standup-panel-today" className="mb-1 block text-xs font-medium text-muted-foreground">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="standup-panel-today" className="text-xs text-muted-foreground">
           Today
-        </label>
+        </Label>
         <Textarea
           id="standup-panel-today"
           value={todayText}
@@ -101,10 +112,10 @@ export function StandupPanel({ today, initial }: StandupPanelProps) {
           placeholder="What are you planning to work on today?"
         />
       </div>
-      <div>
-        <label htmlFor="standup-panel-blockers" className="mb-1 block text-xs font-medium text-muted-foreground">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="standup-panel-blockers" className="text-xs text-muted-foreground">
           Blockers
-        </label>
+        </Label>
         <Textarea
           id="standup-panel-blockers"
           value={blockers}

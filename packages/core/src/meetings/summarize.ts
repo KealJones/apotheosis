@@ -5,7 +5,8 @@
  * session/block-grouping logic (`groupIntoBlocks`, `getTopWords`, etc.) used
  * by summarize_window/standup_draft/triage_samples.
  */
-import * as ollama from '../llm/ollama.js';
+import type * as ollama from '../llm/ollama.js';
+import { generate } from '../llm/generate.js';
 
 export interface TranscriptSegment {
   started_ms: number;
@@ -233,8 +234,8 @@ export async function summarizeTranscript(
     throw new Error('No transcript segments to summarize.');
   }
 
-  const chatFn = opts.chatFn ?? ollama.chat;
-  const jsonChatFn = opts.jsonChatFn ?? ((messages) => ollama.chat(messages, { format: 'json' }));
+  const chatFn = opts.chatFn ?? ((messages) => generate(messages, { tier: 'smart' }));
+  const jsonChatFn = opts.jsonChatFn ?? ((messages) => generate(messages, { format: 'json', tier: 'smart' }));
   const chunks = chunkTranscript(segments, opts.chunkChars);
 
   if (chunks.length === 1) {

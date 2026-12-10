@@ -474,9 +474,9 @@ final class StreamingConverter {
 // MARK: - Segment batching
 
 /// Collects finalized segments from both channels and writes them in batches: every
-/// `flushInterval` seconds or `maxBatch` segments, whichever comes first.
+/// `flushInterval` seconds (1s, so the live copilot sees speech quickly) or `maxBatch` segments, whichever comes first.
 final class SegmentBatcher {
-    private static let flushInterval: TimeInterval = 5
+    private static let flushInterval: TimeInterval = 1
     private static let maxBatch = 25
 
     private let meetingId: Int64

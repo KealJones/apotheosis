@@ -1,6 +1,7 @@
 // Public API of @apotheosis/core — consumed by apps/mcp and (later) apps/web.
 export * from './db.js';
 export * from './readonlyDb.js';
+export * from './userConfig.js';
 export * from './sqlGuard.js';
 export * from './usage.js';
 export * from './summarize.js';
@@ -46,7 +47,15 @@ export * from './queries/timelineSessions.js';
 export * from './queries/analytics.js';
 
 export * from './llm/ollama.js';
+export * from './llm/generate.js';
+export * from './claude/run.js';
+export * from './toolPolicy.js';
+export * from './meetings/echo.js';
+export * from './meetings/captions.js';
+export * from './meetings/workRefs.js';
 export * from './meetings/summarize.js';
+export * from './meetings/assist.js';
+export * from './meetings/autoPass.js';
 export * from './queries/summarizeMeeting.js';
 
 export * from './review/index.js';

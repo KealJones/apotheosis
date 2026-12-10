@@ -28,7 +28,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const range = { since, until };
 
   // Every chart below is a server component fetching straight from
-  // @apotheosis/core (all synchronous node:sqlite queries — no client-side
+  // @apotheosis/core (all synchronous node:sqlite queries, no client-side
   // SQL, no client-side fetching for the raw numbers). Each Recharts chart
   // is a small client wrapper that only renders the numbers computed here.
   const activeHours = getActiveHoursByDay(range);
@@ -57,7 +57,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
   const skillRows = aiLeverage.skillsInvoked.map((s) => ({ label: s.name, value: s.calls }));
 
   return (
-    <PageShell title="Analytics">
+    <PageShell title="Analytics" description="Where the time went in the selected range">
       <div className="grid gap-4 lg:grid-cols-2">
         <Card className="lg:col-span-2">
           <CardHeader>
@@ -88,8 +88,8 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
           <CardHeader>
             <CardTitle>Time by project</CardTitle>
             <CardDescription>
-              Matched by project name/slug in window titles and file paths — see &ldquo;Unassigned&rdquo; for
-              samples that didn&apos;t match a known project.
+              Matched by project name or slug in window titles and file paths. &ldquo;Unassigned&rdquo; is
+              everything that didn&apos;t match.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -105,7 +105,7 @@ export default async function AnalyticsPage({ searchParams }: PageProps<"/analyt
         <Card>
           <CardHeader>
             <CardTitle>Context-switch rate</CardTitle>
-            <CardDescription>App switches per hour — a focus proxy; lower is steadier</CardDescription>
+            <CardDescription>App switches per hour, a focus proxy: lower is steadier</CardDescription>
           </CardHeader>
           <CardContent>
             <TrendLineChart

@@ -27,7 +27,7 @@ function toDate(iso: string | null): Date | undefined {
 /**
  * Date-range picker backed by the `?since=&until=` URL search params, so any
  * page using PageShell has a linkable/shareable range. Absent params mean
- * "last 24 hours" — see lib/date-range.ts for the shared default.
+ * "last 24 hours"; see lib/date-range.ts for the shared default.
  */
 export function DateRangePicker() {
   const router = useRouter();

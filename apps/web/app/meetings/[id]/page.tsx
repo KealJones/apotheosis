@@ -1,14 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useParams, useRouter } from 'next/navigation';
+import { ExternalLink, Loader2, RefreshCw, Trash2 } from 'lucide-react';
+import type { AssistActionItem, MeetingAssistReport, MeetingLink, MeetingSummaryReport } from '@apotheosis/core';
+
+import { Markdown } from '@/components/markdown';
 import { PageShell } from '@/components/page-shell';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import { Separator } from '@/components/ui/separator';
-import { getMeetingAction, summarizeMeetingAction, deleteMeetingAction, searchMeetingsAction } from '../actions';
+import {
+  deleteMeetingAction,
+  getMeetingAction,
+  meetingCommitmentsAction,
+  summarizeMeetingAction,
+  type MeetingCommitment,
+} from '../actions';
 
 interface TranscriptLine {
   time: string;
@@ -27,18 +36,101 @@ interface Meeting {
   summary: string | null;
   summary_model: string | null;
   summary_generated_at: string | null;
-  action_items: any | null;
-  participants: any | null;
   transcript_status: string;
   segment_count: number;
   has_summary: boolean;
   transcript?: TranscriptLine[];
 }
 
-interface MeetingSummary {
-  title: string;
-  key_points: string[];
-  action_items: Array<{ task: string; assignee?: string }>;
+/** Older summaries predate the assist pass and lack its extra fields. */
+type Report = MeetingSummaryReport & Partial<MeetingAssistReport>;
+
+function parseReport(raw: string | null): Report | null {
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as Report;
+  } catch {
+    return null;
+  }
+}
+
+/** Same title the meeting detector writes, so a report item finds its to-do row. */
+function commitmentTitle(text: string, ask: boolean): string {
+  return `${ask ? 'Asked: ' : ''}${text.slice(0, 60)}${text.length > 60 ? '...' : ''}`;
+}
+
+function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  return (
+    <Card className="gap-3 p-5">
+      <h2 className="flex items-baseline gap-2 text-base font-semibold">
+        {title}
+        {count !== undefined && <span className="text-sm font-normal text-muted-foreground tabular-nums">{count}</span>}
+      </h2>
+      {children}
+    </Card>
+  );
+}
+
+function Bullets({ items }: { items: string[] }) {
+  return (
+    <ul className="list-disc space-y-1.5 pl-5 text-sm marker:text-muted-foreground">
+      {items.map((item, i) => (
+        <li key={i}>
+          <Markdown text={item} className="inline [&>p]:inline" />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ItemRow({ item, todo }: { item: AssistActionItem; todo?: MeetingCommitment }) {
+  const maybe = (item.confidence ?? 1) < 0.4;
+  return (
+    <li className="flex flex-col gap-1 border-b border-border/60 py-2.5 last:border-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">{item.text}</span>
+        {item.due_hint && <Badge variant="outline">{item.due_hint}</Badge>}
+        {item.counterparty && <Badge variant="secondary">for {item.counterparty}</Badge>}
+        {maybe && <Badge variant="outline">maybe</Badge>}
+        {todo && (
+          <Badge variant={todo.status === 'done' ? 'default' : 'outline'} className="capitalize">
+            {todo.status === 'open' ? 'on Today' : todo.status}
+          </Badge>
+        )}
+      </div>
+      {item.quote && <p className="text-sm text-muted-foreground">&ldquo;{item.quote}&rdquo;</p>}
+    </li>
+  );
+}
+
+function LinkRow({ link }: { link: MeetingLink }) {
+  const label = link.title && link.title !== link.ref ? `${link.ref} · ${link.title}` : link.ref;
+  return (
+    <li className="flex flex-col gap-0.5 border-b border-border/60 py-2.5 last:border-0">
+      <div className="flex flex-wrap items-center gap-2">
+        {link.url ? (
+          <a
+            href={link.url}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-sm font-medium underline decoration-border underline-offset-2 hover:decoration-foreground"
+          >
+            {label}
+            <ExternalLink className="size-3.5 text-muted-foreground" />
+          </a>
+        ) : (
+          <span className="text-sm font-medium">{label}</span>
+        )}
+        {link.status && <Badge variant="outline">{link.status}</Badge>}
+        {!link.verified && <Badge variant="secondary">seen on screen</Badge>}
+      </div>
+      {link.why && <p className="text-sm text-muted-foreground">{link.why}</p>}
+    </li>
+  );
+}
+
+function fetchMeeting(id: number) {
+  return Promise.all([getMeetingAction(id), meetingCommitmentsAction(id)]);
 }
 
 export default function MeetingDetailPage() {
@@ -47,47 +139,39 @@ export default function MeetingDetailPage() {
   const meetingId = parseInt(params.id as string);
 
   const [meeting, setMeeting] = useState<Meeting | null>(null);
+  const [todos, setTodos] = useState<MeetingCommitment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [summarizing, setSummarizing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [transcriptSearch, setTranscriptSearch] = useState('');
 
-  const loadMeeting = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await getMeetingAction(meetingId);
-      if (result.success && result.data) {
-        setMeeting(result.data);
-      } else {
-        setError(result.error || 'Failed to load meeting');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-    } finally {
-      setLoading(false);
-    }
+  const apply = ([result, commitments]: Awaited<ReturnType<typeof fetchMeeting>>) => {
+    if (result.success && result.data) setMeeting(result.data as Meeting);
+    else setError(result.error || 'Failed to load meeting');
+    setTodos(commitments);
   };
 
   useEffect(() => {
-    loadMeeting();
+    let cancelled = false;
+    fetchMeeting(meetingId)
+      .then((data) => !cancelled && apply(data))
+      .catch((err) => !cancelled && setError(err instanceof Error ? err.message : 'Unknown error'))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, [meetingId]);
 
-  const handleSummarize = async (force: boolean = false) => {
+  const load = async () => apply(await fetchMeeting(meetingId));
+
+  const handleSummarize = async (force: boolean) => {
     setSummarizing(true);
     setError('');
     try {
       const result = await summarizeMeetingAction(meetingId, force);
-      if (result.success) {
-        // Reload meeting to get updated summary
-        const getResult = await getMeetingAction(meetingId);
-        if (getResult.success && getResult.data) {
-          setMeeting(getResult.data);
-        }
-      } else {
-        setError(result.error || 'Failed to summarize meeting');
-      }
+      if (result.success) await load();
+      else setError(result.error || 'Failed to summarize meeting');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unknown error');
     } finally {
@@ -96,196 +180,186 @@ export default function MeetingDetailPage() {
   };
 
   const handleDelete = async () => {
-    if (!confirm('Are you sure you want to delete this meeting?')) return;
-
+    if (!confirm('Delete this meeting, its transcript and its audio?')) return;
     setDeleting(true);
-    setError('');
-    try {
-      const result = await deleteMeetingAction(meetingId);
-      if (result.success) {
-        router.push('/meetings');
-      } else {
-        setError(result.error || 'Failed to delete meeting');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-    } finally {
+    const result = await deleteMeetingAction(meetingId);
+    if (result.success) router.push('/meetings');
+    else {
+      setError(result.error || 'Failed to delete meeting');
       setDeleting(false);
     }
   };
 
-  const filteredTranscript = meeting?.transcript?.filter((line) =>
-    line.text.toLowerCase().includes(transcriptSearch.toLowerCase()) ||
-    line.speaker.toLowerCase().includes(transcriptSearch.toLowerCase())
+  if (loading || !meeting) {
+    return (
+      <PageShell title="Meeting" dateRange={false}>
+        {loading ? (
+          <Loader2 className="size-5 animate-spin text-muted-foreground" aria-label="Loading" />
+        ) : (
+          <p className="text-sm text-destructive">{error || 'Meeting not found'}</p>
+        )}
+      </PageShell>
+    );
+  }
+
+  const report = parseReport(meeting.summary);
+  const byTitle = new Map(todos.map((t) => [t.title, t]));
+  const mine = (report?.action_items ?? []).filter((a) => a.owner === 'me') as AssistActionItem[];
+  const theirs = (report?.action_items ?? []).filter((a) => a.owner !== 'me') as AssistActionItem[];
+  const asks = report?.asks_of_me ?? [];
+  const start = new Date(meeting.start);
+  const q = transcriptSearch.toLowerCase();
+  const transcript = (meeting.transcript ?? []).filter(
+    (line) => !q || line.text.toLowerCase().includes(q) || line.speaker.toLowerCase().includes(q)
   );
 
-  if (loading) {
-    return (
-      <PageShell title="Meeting">
-        <div className="text-sm text-muted-foreground">Loading meeting...</div>
-      </PageShell>
-    );
-  }
-
-  if (!meeting) {
-    return (
-      <PageShell title="Meeting">
-        <div className="text-sm text-red-500">Meeting not found</div>
-      </PageShell>
-    );
-  }
-
-  let summary: MeetingSummary | null = null;
-  if (meeting.summary) {
-    try {
-      summary = JSON.parse(meeting.summary);
-    } catch {
-      // Summary is not valid JSON, will display as raw text
-    }
-  }
-
   return (
-    <PageShell title={meeting.title || 'Meeting'}>
-      <div className="space-y-6">
-        {error && <div className="text-sm text-red-500">{error}</div>}
-
-        {/* Meeting header */}
-        <Card className="p-4">
-          <div className="space-y-3">
-            <h1 className="text-2xl font-bold">{meeting.title || 'Untitled Meeting'}</h1>
-            <div className="flex flex-wrap gap-2">
-              {meeting.platform && <Badge>{meeting.platform}</Badge>}
-              <Badge variant="outline">
-                {new Date(meeting.start).toLocaleDateString()}{' '}
-                {new Date(meeting.start).toLocaleTimeString()}
-              </Badge>
-              {meeting.duration_seconds && (
-                <Badge variant="outline">
-                  {Math.floor(meeting.duration_seconds / 60)}m
-                </Badge>
-              )}
-              <Badge variant={meeting.has_summary ? 'default' : 'secondary'}>
-                {meeting.transcript_status}
-              </Badge>
-            </div>
-            {meeting.url && (
-              <p>
-                <a href={meeting.url} target="_blank" rel="noopener noreferrer" className="text-blue-500 hover:underline">
-                  Meeting Link
-                </a>
-              </p>
-            )}
-          </div>
-        </Card>
-
-        {/* Action buttons */}
-        <div className="flex gap-2">
-          {!meeting.has_summary ? (
-            <Button onClick={() => handleSummarize(false)} disabled={summarizing}>
-              {summarizing ? 'Summarizing...' : 'Generate Summary'}
-            </Button>
-          ) : (
-            <Button onClick={() => handleSummarize(true)} variant="outline" disabled={summarizing}>
-              {summarizing ? 'Regenerating...' : 'Regenerate Summary'}
-            </Button>
-          )}
-          <Button onClick={handleDelete} variant="destructive" disabled={deleting}>
-            {deleting ? 'Deleting...' : 'Delete'}
+    <PageShell
+      title={meeting.title || 'Untitled meeting'}
+      description={`${start.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} · ${start.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}${meeting.duration_seconds ? ` · ${Math.round(meeting.duration_seconds / 60)} min` : ''}`}
+      dateRange={false}
+      actions={
+        <>
+          <Button size="sm" variant="outline" onClick={() => handleSummarize(meeting.has_summary)} disabled={summarizing}>
+            {summarizing ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+            {summarizing ? 'Working...' : meeting.has_summary ? 'Regenerate' : 'Summarize'}
           </Button>
+          <Button size="sm" variant="ghost" onClick={handleDelete} disabled={deleting} aria-label="Delete meeting">
+            <Trash2 className="size-4" />
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+        <div className="flex min-w-0 flex-col gap-6">
+          {error && <p className="text-sm text-destructive">{error}</p>}
+
+          {!report ? (
+            <Card className="gap-2 p-5">
+              <p className="text-sm text-muted-foreground">
+                {summarizing
+                  ? 'Reading the transcript and looking up the work discussed. This takes a minute or two.'
+                  : 'No summary yet. Meetings are summarized automatically a minute after they end.'}
+              </p>
+            </Card>
+          ) : (
+            <>
+              <Section title="Summary">
+                <Markdown text={report.tldr} className="text-[0.95rem]" />
+                {report.decisions.length > 0 && (
+                  <div className="flex flex-col gap-1.5">
+                    <h3 className="text-sm font-medium text-muted-foreground">Decisions</h3>
+                    <Bullets items={report.decisions} />
+                  </div>
+                )}
+              </Section>
+
+              {(mine.length > 0 || asks.length > 0) && (
+                <Section title="You committed to" count={mine.length + asks.length}>
+                  <ul>
+                    {mine.map((item, i) => (
+                      <ItemRow key={`m${i}`} item={item} todo={byTitle.get(commitmentTitle(item.text, false))} />
+                    ))}
+                    {asks.map((item, i) => (
+                      <ItemRow
+                        key={`a${i}`}
+                        item={{ ...item, text: `Asked of you: ${item.text}` }}
+                        todo={byTitle.get(commitmentTitle(item.text, true))}
+                      />
+                    ))}
+                  </ul>
+                </Section>
+              )}
+
+              {theirs.length > 0 && (
+                <Section title="Others will do" count={theirs.length}>
+                  <ul>
+                    {theirs.map((item, i) => (
+                      <ItemRow key={i} item={item} />
+                    ))}
+                  </ul>
+                </Section>
+              )}
+
+              {report.coaching && report.coaching.length > 0 && (
+                <Section title="How it went">
+                  <ul className="flex flex-col gap-4">
+                    {report.coaching.map((c, i) => (
+                      <li key={i} className="flex flex-col gap-1.5">
+                        {c.quote && <p className="border-l-2 border-border pl-3 text-sm text-muted-foreground">&ldquo;{c.quote}&rdquo;</p>}
+                        <Markdown text={c.what_happened} />
+                        <Markdown text={`**Try:** ${c.better}`} />
+                      </li>
+                    ))}
+                  </ul>
+                </Section>
+              )}
+
+              {report.open_questions.length > 0 && (
+                <Section title="Open questions" count={report.open_questions.length}>
+                  <Bullets items={report.open_questions} />
+                </Section>
+              )}
+            </>
+          )}
         </div>
 
-        {/* Summary section */}
-        {meeting.has_summary && summary && (
-          <Card className="p-4 space-y-3">
-            <h2 className="text-lg font-semibold">Summary</h2>
-            {summary.key_points && summary.key_points.length > 0 && (
-              <div>
-                <h3 className="font-medium mb-2">Key Points:</h3>
-                <ul className="list-disc list-inside space-y-1">
-                  {summary.key_points.map((point, i) => (
-                    <li key={i} className="text-sm">
-                      {point}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {summary.action_items && summary.action_items.length > 0 && (
-              <div>
-                <h3 className="font-medium mb-2">Action Items:</h3>
-                <ul className="list-disc list-inside space-y-1">
-                  {summary.action_items.map((item, i) => (
-                    <li key={i} className="text-sm">
-                      {item.task}
-                      {item.assignee && <span className="text-muted-foreground"> ({item.assignee})</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {meeting.summary_generated_at && (
-              <p className="text-xs text-muted-foreground">
-                Generated {new Date(meeting.summary_generated_at).toLocaleString()} via {meeting.summary_model}
-              </p>
-            )}
-          </Card>
-        )}
+        <div className="flex min-w-0 flex-col gap-6">
+          {report?.links && report.links.length > 0 && (
+            <Section title="Related work" count={report.links.length}>
+              <ul>
+                {report.links.map((link, i) => (
+                  <LinkRow key={i} link={link} />
+                ))}
+              </ul>
+            </Section>
+          )}
 
-        {/* Transcript section */}
-        {meeting.segment_count > 0 && (
-          <Card className="p-4 space-y-3">
-            <h2 className="text-lg font-semibold">Transcript ({meeting.segment_count} segments)</h2>
-            <Input
-              placeholder="Search transcript..."
-              value={transcriptSearch}
-              onChange={(e) => setTranscriptSearch(e.target.value)}
-            />
-            <div className="max-h-96 overflow-y-auto space-y-2">
-              {filteredTranscript && filteredTranscript.length > 0 ? (
-                filteredTranscript.map((line, i) => (
-                  <div key={i} className="text-sm py-2">
-                    <span className="font-medium text-xs text-muted-foreground">[{line.time}]</span>
-                    <span className="font-medium ml-2">
-                      {line.speaker === 'me' ? (
-                        <span className="text-blue-600">You:</span>
-                      ) : line.speaker === 'them' ? (
-                        <span className="text-gray-600">Other:</span>
-                      ) : (
-                        <span>{line.speaker}:</span>
-                      )}
-                    </span>
-                    <span className="ml-2">{line.text}</span>
-                  </div>
-                ))
-              ) : (
-                <div className="text-sm text-muted-foreground">No results found</div>
+          {report && report.topics.length > 0 && (
+            <Section title="Topics">
+              <Bullets items={report.topics} />
+            </Section>
+          )}
+
+          {meeting.segment_count > 0 && (
+            <Section title="Transcript" count={meeting.segment_count}>
+              <Input
+                placeholder="Search transcript..."
+                value={transcriptSearch}
+                onChange={(e) => setTranscriptSearch(e.target.value)}
+              />
+              <div className="flex max-h-[32rem] flex-col gap-2.5 overflow-y-auto pr-1">
+                {transcript.length > 0 ? (
+                  transcript.map((line, i) => (
+                    <p key={i} className="text-sm leading-relaxed">
+                      <span className="mr-2 font-mono text-xs text-muted-foreground tabular-nums">{line.time}</span>
+                      <span className={line.speaker === 'me' ? 'font-medium text-primary' : 'font-medium text-muted-foreground'}>
+                        {line.speaker === 'me' ? 'You' : line.speaker === 'them' ? 'Them' : line.speaker}
+                      </span>{' '}
+                      {line.text}
+                    </p>
+                  ))
+                ) : (
+                  <p className="text-sm text-muted-foreground">No matching lines.</p>
+                )}
+              </div>
+            </Section>
+          )}
+
+          {meeting.summary_generated_at && (
+            <p className="text-xs text-muted-foreground">
+              Summarized {new Date(meeting.summary_generated_at).toLocaleString()} with {meeting.summary_model}
+              {meeting.url && (
+                <>
+                  {' · '}
+                  <a href={meeting.url} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                    meeting link
+                  </a>
+                </>
               )}
-            </div>
-          </Card>
-        )}
-
-        {/* Metadata section */}
-        <Card className="p-4 space-y-2 text-sm">
-          <h3 className="font-semibold">Metadata</h3>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <p className="text-muted-foreground">Participants</p>
-              <p>
-                {meeting.participants
-                  ? typeof meeting.participants === 'string'
-                    ? meeting.participants
-                    : Array.isArray(meeting.participants)
-                      ? meeting.participants.join(', ')
-                      : 'Unknown'
-                  : 'Not recorded'}
-              </p>
-            </div>
-            <div>
-              <p className="text-muted-foreground">Transcript Status</p>
-              <p>{meeting.transcript_status}</p>
-            </div>
-          </div>
-        </Card>
+            </p>
+          )}
+        </div>
       </div>
     </PageShell>
   );

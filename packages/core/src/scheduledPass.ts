@@ -1,5 +1,6 @@
 import { runDetectors, type RunReport } from './commitments/runner.js';
 import { localModelBlockedReason, type GuardProbe } from './llm/localGuard.js';
+import { modelProvider } from './llm/generate.js';
 import { unloadModel } from './llm/ollama.js';
 import { digestEnabled, runSlackDigest, type DigestRunReport } from './slack/digest.js';
 
@@ -30,9 +31,11 @@ export interface PassReport {
  * makes no model calls at all.
  */
 export async function runScheduledPass(opts: PassOptions = {}): Promise<PassReport> {
-  const blocked = opts.guard ? localModelBlockedReason(opts.probe) : null;
+  // The battery / memory guard is about local inference; Claude runs elsewhere.
+  const local = modelProvider() === 'local';
+  const blocked = opts.guard && local ? localModelBlockedReason(opts.probe) : null;
   const detectors = await runDetectors({ skipLocalModel: blocked !== null, lookbackSeconds: opts.lookbackSeconds });
   const digest = digestEnabled() && !blocked ? await runSlackDigest() : null;
-  const unloaded_model = await unloadModel();
+  const unloaded_model = local ? await unloadModel() : false;
   return { detectors, local_model_skipped: blocked, digest, unloaded_model };
 }

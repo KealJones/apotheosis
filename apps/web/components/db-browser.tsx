@@ -300,16 +300,16 @@ export function DbBrowser() {
                   </Button>
                 </div>
                 {sqlError && (
-                  <p className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">
+                  <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
                     {sqlError}
                   </p>
                 )}
                 {sqlResult && (
                   <div className="flex flex-col gap-2">
                     <p className="text-xs text-muted-foreground">
-                      {sqlResult.rows.length} row(s) — limit applied: {sqlResult.appliedLimit}
+                      {sqlResult.rows.length} row(s), limit applied: {sqlResult.appliedLimit}
                     </p>
-                    <div className="max-h-[50vh] overflow-auto rounded-md ring-1 ring-border">
+                    <div className="max-h-[50vh] overflow-auto rounded-xl border bg-card">
                       <Table>
                         <TableHeader>
                           <TableRow>
@@ -338,10 +338,10 @@ export function DbBrowser() {
       </div>
 
       {rowsError && (
-        <p className="rounded-md bg-destructive/10 p-2 text-sm text-destructive">{rowsError}</p>
+        <p className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{rowsError}</p>
       )}
 
-      <div className="overflow-auto rounded-md ring-1 ring-border">
+      <div className="overflow-auto rounded-xl border bg-card">
         <Table>
           <TableHeader>
             <TableRow>

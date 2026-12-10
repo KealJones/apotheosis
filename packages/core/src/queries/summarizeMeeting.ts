@@ -1,6 +1,10 @@
 import { getDb } from '../db.js';
-import * as ollama from '../llm/ollama.js';
-import { summarizeTranscript, type MeetingSummaryReport, type TranscriptSegment } from '../meetings/summarize.js';
+import { modelUnavailableReason } from '../llm/generate.js';
+import { runMeetingAssist, type MeetingAssistReport } from '../meetings/assist.js';
+import type { MeetingSummaryReport } from '../meetings/summarize.js';
+
+/** Meetings with a pass in flight in this process, so the poller and a manual run don't overlap. */
+const running = new Set<number>();
 
 export interface SummarizeMeetingArgs {
   meeting_id: number;
@@ -12,7 +16,8 @@ export type SummarizeMeetingResult =
   | { error: string }
   | {
       meeting_id: number;
-      summary: MeetingSummaryReport;
+      /** A MeetingAssistReport for summaries written since the assist pass; older rows lack its extra fields. */
+      summary: MeetingSummaryReport & Partial<MeetingAssistReport>;
       model: string;
       generated_at: string;
       cached: boolean;
@@ -25,8 +30,8 @@ interface MeetingCacheRow {
 }
 
 /**
- * Generate (or return a cached) structured summary for a meeting, via a local
- * Ollama model. Caches the result on the meetings row (summary,
+ * Generate (or return a cached) structured summary for a meeting, via the configured
+ * model (`model_provider`). Caches the result on the meetings row (summary,
  * summary_model, summary_generated_at, action_items) so repeat calls without
  * `force` don't re-run the LLM. Never caches a failure — if Ollama is
  * unreachable or the request fails, the meetings row is left untouched and a
@@ -46,7 +51,7 @@ export async function summarizeMeeting(args: SummarizeMeetingArgs): Promise<Summ
   if (!args.force && meetingRow.summary) {
     return {
       meeting_id: args.meeting_id,
-      summary: JSON.parse(meetingRow.summary) as MeetingSummaryReport,
+      summary: JSON.parse(meetingRow.summary) as MeetingSummaryReport & Partial<MeetingAssistReport>,
       model: meetingRow.summary_model ?? '',
       generated_at:
         meetingRow.summary_generated_at != null
@@ -56,33 +61,21 @@ export async function summarizeMeeting(args: SummarizeMeetingArgs): Promise<Summ
     };
   }
 
-  const available = await ollama.isAvailable();
-  if (!available) {
-    return {
-      error:
-        `Ollama is not reachable at ${ollama.getOllamaUrl()}. ` +
-        `Start it (e.g. \`ollama serve\`, and make sure model "${ollama.getOllamaModel()}" is pulled) and try again.`,
-    };
-  }
+  const unavailable = await modelUnavailableReason();
+  if (unavailable) return { error: unavailable };
 
-  const segments = db
-    .prepare('SELECT started_ms, channel, speaker, text FROM meeting_segments WHERE meeting_id = ? ORDER BY started_ms ASC')
-    .all(args.meeting_id) as TranscriptSegment[];
-
-  if (segments.length === 0) {
-    return { error: `Meeting ${args.meeting_id} has no transcript segments to summarize.` };
-  }
-
-  let summary: MeetingSummaryReport;
+  if (running.has(args.meeting_id)) return { error: `Meeting ${args.meeting_id} is already being summarized.` };
+  running.add(args.meeting_id);
+  let summary: MeetingAssistReport;
+  let model: string;
   try {
-    summary = await summarizeTranscript(segments);
+    ({ report: summary, model } = await runMeetingAssist(args.meeting_id));
   } catch (err) {
-    return {
-      error: `Summarization failed: ${err instanceof Error ? err.message : String(err)}. Check that Ollama is running and reachable.`,
-    };
+    return { error: `Summarization failed: ${err instanceof Error ? err.message : String(err)}` };
+  } finally {
+    running.delete(args.meeting_id);
   }
 
-  const model = ollama.getOllamaModel();
   const generatedAtUnix = Math.floor(Date.now() / 1000);
 
   db.prepare(

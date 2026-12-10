@@ -1,4 +1,5 @@
 import { ClaudeCliNotFoundError, runTurn } from "@/lib/chat/agent";
+import { copilotContext } from "@/lib/copilot";
 import type { ChatEvent } from "@/lib/chat/protocol";
 import { isCrossSiteRequest } from "@/lib/host-guard";
 
@@ -12,7 +13,7 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   if (isCrossSiteRequest(request)) return Response.json({ error: "Cross-site request refused" }, { status: 403 });
 
-  let body: { prompt?: unknown; sessionId?: unknown };
+  let body: { prompt?: unknown; sessionId?: unknown; copilot?: unknown; transcript?: unknown; mode?: unknown; steering?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -23,6 +24,11 @@ export async function POST(request: Request) {
   }
   const prompt = body.prompt;
   const sessionId = typeof body.sessionId === "string" ? body.sessionId : undefined;
+  const steering = Array.isArray(body.steering) ? body.steering.filter((s): s is string => typeof s === "string").slice(0, 20) : [];
+  const context =
+    body.copilot === true
+      ? copilotContext(typeof body.transcript === "string" ? body.transcript : "", body.mode === "advocate" ? "advocate" : "assist", steering)
+      : undefined;
 
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
@@ -32,7 +38,7 @@ export async function POST(request: Request) {
         if (open) controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
       };
       try {
-        await runTurn({ prompt, sessionId, signal: request.signal, emit });
+        await runTurn({ prompt, sessionId, signal: request.signal, emit, copilotContext: context });
       } catch (err) {
         if (!request.signal.aborted) emit({ type: "error", ...describeError(err) });
       } finally {

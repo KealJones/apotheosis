@@ -7,6 +7,7 @@ import { ToolCallCard, type ToolPart } from "@/components/chat/tool-call-card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { ChatEvent } from "@/lib/chat/protocol";
+import { Markdown } from "@/components/markdown";
 
 type Part = { kind: "text"; text: string } | ToolPart;
 type Message = { role: "user"; text: string } | { role: "assistant"; parts: Part[]; error?: string };
@@ -45,7 +46,14 @@ function applyEvent(parts: Part[], ev: ChatEvent): Part[] {
   }
 }
 
-export function ChatPanel({ initialPrompt = "" }: { initialPrompt?: string }) {
+export function ChatPanel({
+  initialPrompt = "",
+  extraBody,
+}: {
+  initialPrompt?: string;
+  /** Merged into each /api/chat request body, read at send time. */
+  extraBody?: () => Record<string, unknown>;
+}) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState(initialPrompt);
   const [busy, setBusy] = useState(false);
@@ -88,7 +96,7 @@ export function ChatPanel({ initialPrompt = "" }: { initialPrompt?: string }) {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, sessionId: sessionId.current }),
+        body: JSON.stringify({ ...extraBody?.(), prompt, sessionId: sessionId.current }),
         signal: abort.current.signal,
       });
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
@@ -166,9 +174,7 @@ export function ChatPanel({ initialPrompt = "" }: { initialPrompt?: string }) {
             <div key={i} className="max-w-[90%] space-y-2 text-sm">
               {m.parts.map((p, j) =>
                 p.kind === "text" ? (
-                  <p key={j} className="whitespace-pre-wrap">
-                    {p.text}
-                  </p>
+                  <Markdown key={j} text={p.text} />
                 ) : (
                   <ToolCallCard key={p.id} tool={p} onAnswer={answer} />
                 )

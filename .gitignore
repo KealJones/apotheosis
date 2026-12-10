@@ -6,6 +6,7 @@ data/
 
 # Screenshots
 screenshots/
+!docs/screenshots/
 
 # Node
 node_modules/
