@@ -79,12 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSApp.setActivationPolicy(.accessory)
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = item.button {
-            button.image = NSImage(
-                systemSymbolName: "camera.badge.clock",
-                accessibilityDescription: "apotheosis"
-            )
-        }
+        item.button?.image = Self.menuBarLogo(active: true, description: "apotheosis")
         item.menu = buildMenu()
         statusItem = item
 
@@ -234,15 +229,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateMenuBarIcon(capturing: Bool) {
         // Recording takes priority over the pause/capture icon so it's unmistakable
         // regardless of what else is going on.
-        let symbolName = isRecordingMeeting
-            ? "record.circle.fill"
-            : (capturing ? "camera.badge.clock" : "camera.badge.clock.fill")
-        let description = isRecordingMeeting
-            ? "apotheosis — recording meeting"
-            : (capturing ? "apotheosis — capturing" : "apotheosis — paused")
-        if let button = statusItem?.button {
-            button.image = NSImage(systemSymbolName: symbolName, accessibilityDescription: description)
+        guard let button = statusItem?.button else { return }
+        if isRecordingMeeting {
+            button.image = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: "apotheosis - recording meeting")
+        } else {
+            button.image = Self.menuBarLogo(active: capturing, description: capturing ? "apotheosis - capturing" : "apotheosis - paused")
         }
+    }
+
+    /// The caret-and-dot mark from `apps/web/app/icon.svg`, without its square, as an 18pt
+    /// template image so the menu bar tints it for light and dark mode. Paused draws it faded.
+    private static func menuBarLogo(active: Bool, description: String) -> NSImage {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
+            NSColor.black.withAlphaComponent(active ? 1 : 0.4).set()
+            // icon.svg's 16-unit glyph scaled 1.25x and centered on the 18pt canvas.
+            let caret = NSBezierPath()
+            caret.move(to: NSPoint(x: 2.75, y: 15.3))
+            caret.line(to: NSPoint(x: 9, y: 7.2))
+            caret.line(to: NSPoint(x: 15.25, y: 15.3))
+            caret.lineWidth = 2.2
+            caret.lineCapStyle = .round
+            caret.lineJoinStyle = .round
+            caret.stroke()
+            NSBezierPath(ovalIn: NSRect(x: 9 - 1.6, y: 3.1 - 1.6, width: 3.2, height: 3.2)).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = description
+        return image
     }
 
     /// Wired to `MeetingDetector.onRecordingStateChanged`. Updates the dedicated menu
