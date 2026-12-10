@@ -19,13 +19,42 @@ export interface LocalRepo {
  * separate cleanup needed.
  */
 export function discoverLocalRepos(db: ReadonlyDb, since: number): LocalRepo[] {
-  const paths = recentDocumentPaths(db, since);
+  return reposForPaths(recentDocumentPaths(db, since));
+}
+
+/**
+ * A directory's repo root and a repo's remote rarely change, and a review page render walks
+ * thousands of captured paths, so lookups are reused for this long.
+ */
+const LOOKUP_TTL_MS = 10 * 60 * 1000;
+const lookups = new Map<string, { value: string | null; at: number }>();
+function remembered(key: string, fn: () => string | null): string | null {
+  const hit = lookups.get(key);
+  if (hit && Date.now() - hit.at < LOOKUP_TTL_MS) return hit.value;
+  const value = fn();
+  lookups.set(key, { value, at: Date.now() });
+  return value;
+}
+
+/** The git repos containing `paths`, deduped. Many paths share a directory, so each is walked once. */
+export function reposForPaths(paths: Iterable<string>): LocalRepo[] {
   const roots = new Set<string>();
   for (const p of paths) {
-    const root = findGitRoot(p);
+    const dir = startDir(p);
+    const root = remembered(`root:${dir}`, () => findGitRoot(dir));
     if (root) roots.add(root);
   }
-  return [...roots].map((root) => ({ root, nwo: getRemoteNwo(root) }));
+  return [...roots].map((root) => ({ root, nwo: remembered(`remote:${root}`, () => getRemoteNwo(root)) }));
+}
+
+function startDir(filePath: string): string {
+  try {
+    return fs.statSync(filePath).isDirectory() ? filePath : path.dirname(filePath);
+  } catch {
+    // File no longer exists (renamed/deleted since capture) — still worth checking its
+    // parent directory for a repo root.
+    return path.dirname(filePath);
+  }
 }
 
 function recentDocumentPaths(db: ReadonlyDb, since: number): string[] {
@@ -39,15 +68,8 @@ function recentDocumentPaths(db: ReadonlyDb, since: number): string[] {
   return rows.map((r) => r.document_path).filter((p): p is string => !!p);
 }
 
-function findGitRoot(filePath: string): string | null {
-  let dir: string;
-  try {
-    dir = fs.statSync(filePath).isDirectory() ? filePath : path.dirname(filePath);
-  } catch {
-    // File no longer exists (renamed/deleted since capture) — still worth checking its
-    // parent directory for a repo root.
-    dir = path.dirname(filePath);
-  }
+function findGitRoot(start: string): string | null {
+  let dir = start;
   for (let i = 0; i < 25; i++) {
     if (fs.existsSync(path.join(dir, '.git'))) return dir;
     const parent = path.dirname(dir);
@@ -59,7 +81,7 @@ function findGitRoot(filePath: string): string | null {
 
 function getRemoteNwo(root: string): string | null {
   try {
-    const url = execSync('git remote get-url origin', { cwd: root, encoding: 'utf8', timeout: 5000 }).trim();
+    const url = git(root, 'remote get-url origin');
     const m = url.match(/github\.com[:/]([^/]+\/[^/.]+?)(\.git)?$/);
     return m ? m[1] : null;
   } catch {
@@ -69,7 +91,8 @@ function getRemoteNwo(root: string): string | null {
 
 /** Local, no-network git plumbing shared by the git_local detector. */
 export function git(root: string, args: string): string {
-  return execSync(`git ${args}`, { cwd: root, encoding: 'utf8', timeout: 5000 }).trim();
+  // stderr ignored: a failure is reported by the throw, and git's own message would land in the server log.
+  return execSync(`git ${args}`, { cwd: root, encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
 export function tryGit(root: string, args: string): string | null {

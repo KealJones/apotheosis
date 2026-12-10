@@ -16,7 +16,7 @@ import { activeModel, generate, modelUnavailableReason } from '../llm/generate.j
 import {
   collectEvidence,
   itemFingerprint,
-  UNCITEABLE_SOURCES,
+  spread,
   type EvidenceItem,
   type EvidenceSource,
 } from './evidence.js';
@@ -24,12 +24,18 @@ import { getLevel, loadRubric, type Criterion, type Level, type Rubric } from '.
 import { checkWriting, type WritingViolation } from './writing.js';
 
 /** Bump when the prompt or post-processing changes, so old cached scores stop matching. */
-export const SCORER_VERSION = 4;
+export const SCORER_VERSION = 5;
 /** Most evidence items shown to the model per criterion. */
 const MAX_ITEMS = 40;
-/** Per-item text cap in the prompt. */
-const MAX_ITEM_CHARS = 600;
-const NUM_CTX = 16384;
+/** Per-item text cap in the prompt. Rollups and PRs carry more, so they get more room. */
+const ITEM_CHARS: Partial<Record<EvidenceSource, number>> = { projects: 2600, code_time: 1200, prs: 1000 };
+const DEFAULT_ITEM_CHARS = 600;
+/**
+ * Relative share of MAX_ITEMS per source. Rollups and PRs say the most per item, so a
+ * criterion that also reads a high-volume record source (Slack, standups) still sees them.
+ */
+const SOURCE_SHARE: Partial<Record<EvidenceSource, number>> = { projects: 2, prs: 2, code_time: 2 };
+const NUM_CTX = 24576;
 
 export type CriterionStatus = 'met' | 'partial' | 'gap' | 'not_applicable' | 'unscored';
 
@@ -152,10 +158,10 @@ function matchCitations(cited: string[], shown: Set<string>): { valid: string[];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Days between the earliest and latest cited record. */
+/** Days between the earliest and latest cited activity. A rollup spans its own first to last day. */
 function citedSpanDays(items: EvidenceItem[]): number {
-  if (items.length < 2) return 0;
-  const ts = items.map((i) => new Date(i.date).getTime());
+  if (items.length === 0) return 0;
+  const ts = items.flatMap((i) => [i.date, i.date_end ?? i.date]).map((d) => new Date(d).getTime());
   return Math.floor((Math.max(...ts) - Math.min(...ts)) / DAY_MS);
 }
 
@@ -174,31 +180,37 @@ function dayBound(iso: string, edge: 'start' | 'end'): string {
   return edge === 'start' ? `${day}T00:00:00.000Z` : `${day}T23:59:59.999Z`;
 }
 
-/** Evenly spaced picks across a chronologically sorted list, so no stretch of the range dominates. */
-function spread<T>(items: T[], n: number): T[] {
-  if (items.length <= n) return items;
-  if (n <= 0) return [];
-  const out: T[] = [];
-  for (let i = 0; i < n; i++) out.push(items[Math.floor((i * items.length) / n)]);
-  return out;
+/**
+ * Up to n of one source's items: the heaviest rollups when items carry a weight, else evenly
+ * spaced records so no stretch of the range dominates. Returned chronologically either way.
+ */
+function pickWithin(items: EvidenceItem[], n: number): EvidenceItem[] {
+  if (!items.some((i) => i.weight != null)) return spread(items, n);
+  return [...items]
+    .sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0))
+    .slice(0, n)
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Share MAX_ITEMS across sources, handing unused quota from small sources to large ones. */
-function pickShown(bySource: EvidenceItem[][]): EvidenceItem[] {
+/** Share MAX_ITEMS across sources by SOURCE_SHARE, handing unused quota from small sources to large ones. */
+function pickShown(bySource: { source: EvidenceSource; items: EvidenceItem[] }[]): EvidenceItem[] {
   const quotas = bySource.map(() => 0);
+  const weight = (i: number) => SOURCE_SHARE[bySource[i].source] ?? 1;
   let remaining = MAX_ITEMS;
-  let open = bySource.map((_, i) => i).filter((i) => bySource[i].length > 0);
+  let open = bySource.map((_, i) => i).filter((i) => bySource[i].items.length > 0);
   while (remaining > 0 && open.length > 0) {
-    const share = Math.max(1, Math.floor(remaining / open.length));
+    const total = open.reduce((sum, i) => sum + weight(i), 0);
+    const budget = remaining;
     for (const i of open) {
-      const take = Math.min(share, bySource[i].length - quotas[i], remaining);
+      const share = Math.max(1, Math.floor((budget * weight(i)) / total));
+      const take = Math.min(share, bySource[i].items.length - quotas[i], remaining);
       quotas[i] += take;
       remaining -= take;
       if (remaining === 0) break;
     }
-    open = open.filter((i) => quotas[i] < bySource[i].length);
+    open = open.filter((i) => quotas[i] < bySource[i].items.length);
   }
-  return bySource.flatMap((items, i) => spread(items, quotas[i]));
+  return bySource.flatMap(({ items }, i) => pickWithin(items, quotas[i]));
 }
 
 function truncate(s: string, n: number): string {
@@ -227,6 +239,9 @@ function buildPrompt(
     `(for example "standups:12", without brackets or titles). Never invent a ref.\n` +
     `- Every "met" or "partial" must cite at least one ref that shows the behavior.\n` +
     `- Do not infer behavior the evidence does not state. Activity volume is not impact.\n` +
+    `- "Project:" and "Code:" items are rollups computed from captured activity. Their screen time is estimated ` +
+    `from screenshots taken every 15 seconds: it shows where attention went, not hours worked or impact. Read ` +
+    `their window titles, Slack threads, standups, PRs and commits for what the work actually was.\n` +
     `- Work on the candidate's own promotion case, self-review, or performance paperwork is not evidence for any ` +
     `criterion. Metrics the candidate compiled about themselves are self-reported.\n` +
     `- "met" means sustained behavior: cite records from across the range, not one week.\n` +
@@ -242,7 +257,11 @@ function buildPrompt(
     (currentText ? `${current.code} expectation (current level, for contrast only):\n${currentText}\n\n` : '') +
     `Evidence (${shown.length} items):\n` +
     shown
-      .map((i) => `[${i.ref}] ${i.date.slice(0, 10)} ${i.title}\n${truncate(i.text, MAX_ITEM_CHARS)}`)
+      .map((i) => {
+        const end = i.date_end?.slice(0, 10);
+        const when = end && end !== i.date.slice(0, 10) ? `${i.date.slice(0, 10)} to ${end}` : i.date.slice(0, 10);
+        return `[${i.ref}] ${when} ${i.title}\n${truncate(i.text, ITEM_CHARS[i.source] ?? DEFAULT_ITEM_CHARS)}`;
+      })
       .join('\n\n');
 
   return [
@@ -311,7 +330,7 @@ export async function scoreReview(opts: ScoreReviewOptions = {}): Promise<Review
   ensureReviewScoreCache(db);
 
   const allSources = [...new Set(rubric.criteria.flatMap((c) => c.evidence_sources))];
-  const evidence = collectEvidence({ since, until }, allSources);
+  const { items: evidence, notes } = collectEvidence({ since, until }, allSources);
 
   let llmChecked = false;
   let llmError: string | null = null;
@@ -328,13 +347,13 @@ export async function scoreReview(opts: ScoreReviewOptions = {}): Promise<Review
   for (const c of rubric.criteria) {
     const targetText = c.expectations[target.id] ?? null;
     const currentText = c.expectations[current.id] ?? null;
-    const perSource = c.evidence_sources.map((s) => evidence[s]);
-    const sources: SourceCoverage[] = c.evidence_sources.map((s, i) => ({
-      source: s,
-      count: perSource[i].length,
-      ...(UNCITEABLE_SOURCES[s] ? { note: UNCITEABLE_SOURCES[s] } : {}),
+    const perSource = c.evidence_sources.map((s) => ({ source: s, items: evidence[s] }));
+    const sources: SourceCoverage[] = perSource.map(({ source, items }) => ({
+      source,
+      count: items.length,
+      ...(notes[source] ? { note: notes[source] } : {}),
     }));
-    const candidates = perSource.flat();
+    const candidates = perSource.flatMap((p) => p.items);
     const score = blank(c, targetText, currentText, sources);
     score.evidence_total = candidates.length;
 

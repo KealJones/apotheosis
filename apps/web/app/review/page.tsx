@@ -80,7 +80,7 @@ function CriterionCard({ c, review }: { c: CriterionScore; review: ReviewResult 
             ? "No captured source feeds this criterion."
             : c.sources.map((src) => `${src.source} ${src.count}`).join(" · ")}
           {c.evidence_total > c.evidence_considered && c.decided_by === "model" &&
-            ` · model saw ${c.evidence_considered} of ${c.evidence_total}, spread across the range`}
+            ` · model saw ${c.evidence_considered} of ${c.evidence_total} (busiest projects and repos first, records spread across the range)`}
           {c.cached && " · cached"}
         </p>
         {c.sources.filter((src) => src.note).map((src) => (

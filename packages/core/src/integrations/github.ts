@@ -1,4 +1,5 @@
 import { execSync } from 'child_process';
+import * as os from 'os';
 
 export interface PrItem {
   number: number;
@@ -75,17 +76,23 @@ export function _clearGithubCache(): void {
   cache.clear();
 }
 
-function cachedExec<T>(key: string, cmd: string, parse: (out: string) => T, ttlMs = CACHE_TTL_MS): T {
+interface ExecOptions {
+  env?: NodeJS.ProcessEnv;
+  cwd?: string;
+  timeout?: number;
+}
+
+function cachedExec<T>(key: string, cmd: string, parse: (out: string) => T, ttlMs = CACHE_TTL_MS, opts: ExecOptions = {}): T {
   const hit = cache.get(key) as CacheEntry<T> | undefined;
   if (hit && hit.expiresAt > Date.now()) return hit.value;
-  const output = execSync(cmd, { encoding: 'utf8', timeout: 15000 });
+  const output = execSync(cmd, { encoding: 'utf8', timeout: opts.timeout ?? 15000, env: opts.env, cwd: opts.cwd });
   const parsed = parse(output);
   cache.set(key, { value: parsed, expiresAt: Date.now() + ttlMs });
   return parsed;
 }
 
-function cachedJson<T>(key: string, cmd: string): T {
-  return cachedExec(key, cmd, (out) => JSON.parse(out) as T);
+function cachedJson<T>(key: string, cmd: string, ttlMs = CACHE_TTL_MS, opts: ExecOptions = {}): T {
+  return cachedExec(key, cmd, (out) => JSON.parse(out) as T, ttlMs, opts);
 }
 
 /**
@@ -163,6 +170,93 @@ export function getMyPrsForRepo(nwo: string): GhPrRow[] {
     `gh pr list --repo ${shellQuote(nwo)} --author @me --state all --limit 50 ` +
       '--json number,title,url,state,isDraft,createdAt,updatedAt,closedAt,mergedAt,reviewDecision,mergeable,headRefName,reviews,comments,commits,statusCheckRollup',
   );
+}
+
+/** A merged PR you authored, as `gh search prs` returns it. */
+export interface MergedPr {
+  number: number;
+  title: string;
+  url: string;
+  /** "owner/repo" */
+  nwo: string;
+  /** ISO. For a merged PR GitHub sets closedAt to the merge time. */
+  mergedAt: string;
+  body: string;
+}
+
+const LOGIN_RE = /^[\w-]+$/;
+
+/**
+ * gh options that act as `login`, whichever account the environment would pick. The ambient
+ * token can belong to another account (an inherited GH_TOKEN, or a wrapper that picks an
+ * account per directory) that cannot see the repos `login` works in, so this asks gh for
+ * `login`'s stored token and runs from the home dir, outside any checkout. Falls back to the
+ * ambient account when gh has no token stored for `login`.
+ */
+function ghAs(login: string | undefined): ExecOptions {
+  const cwd = os.homedir();
+  if (!login || !LOGIN_RE.test(login)) return { cwd };
+  const bare = { ...process.env };
+  delete bare.GH_TOKEN;
+  delete bare.GITHUB_TOKEN;
+  try {
+    const token = cachedExec(`token:${login}`, `gh auth token --user ${login}`, (out) => out.trim(), 60 * 60 * 1000, {
+      env: bare,
+      cwd,
+    });
+    if (token) return { cwd, env: { ...bare, GH_TOKEN: token } };
+  } catch {
+    // no stored login for this user; the ambient account is the best we have
+  }
+  return { cwd };
+}
+
+/**
+ * Merged PRs authored by `login` (or the gh account, `@me`) with a merge date in
+ * [sinceDate, untilDate], across every repo. One search call, cached 15 minutes because a
+ * review page render needs it and a year of merged PRs does not change minute to minute.
+ * Throws when gh fails, so the caller can say why the source is empty.
+ */
+export function getMergedPrs(sinceDate: string, untilDate: string, login?: string): MergedPr[] {
+  for (const d of [sinceDate, untilDate]) if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error(`Not a date: ${d}`);
+  const author = login && LOGIN_RE.test(login) ? login : '@me';
+  const rows = cachedJson<
+    { number: number; title: string; url: string; closedAt: string; body: string; repository: { nameWithOwner: string } }[]
+  >(
+    `merged-prs:${author}:${sinceDate}:${untilDate}`,
+    `gh search prs --author=${author} --merged --merged-at=${sinceDate}..${untilDate} ` +
+      '--json number,title,url,closedAt,body,repository --limit 1000',
+    15 * 60 * 1000,
+    { ...ghAs(login), timeout: 30_000 },
+  );
+  return rows
+    .map((r) => ({
+      number: r.number,
+      title: r.title,
+      url: r.url,
+      nwo: r.repository.nameWithOwner,
+      mergedAt: r.closedAt,
+      body: r.body ?? '',
+    }))
+    .sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
+}
+
+/** One merged PR by repo and number, or null if it is not merged, not `login`'s, or gh fails. */
+export function getMergedPr(nwo: string, number: number, login?: string): MergedPr | null {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(nwo) || !Number.isInteger(number)) return null;
+  try {
+    const pr = cachedJson<{ number: number; title: string; url: string; body: string; mergedAt: string | null; author: { login: string } | null }>(
+      `merged-pr:${nwo}#${number}`,
+      `gh pr view ${number} --repo ${shellQuote(nwo)} --json number,title,url,body,mergedAt,author`,
+      CACHE_TTL_MS,
+      ghAs(login),
+    );
+    if (!pr.mergedAt) return null;
+    if (login && pr.author?.login && pr.author.login.toLowerCase() !== login.toLowerCase()) return null;
+    return { number: pr.number, title: pr.title, url: pr.url, nwo, mergedAt: pr.mergedAt, body: pr.body ?? '' };
+  } catch {
+    return null;
+  }
 }
 
 function shellQuote(s: string): string {
