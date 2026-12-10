@@ -39,18 +39,18 @@ export function TrendLineChart({ data, unit, valueLabel, xLabel, emptyLabel }: T
         <XAxis
           dataKey="x"
           stroke="var(--muted-foreground)"
-          fontSize={11}
+          fontSize={12}
           tickLine={false}
           axisLine={{ stroke: "var(--border)" }}
-          label={{ value: xLabel, position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 11 }}
+          label={{ value: xLabel, position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 12 }}
         />
         <YAxis
           stroke="var(--muted-foreground)"
-          fontSize={11}
+          fontSize={12}
           tickLine={false}
           axisLine={false}
           allowDecimals={false}
-          label={{ value: unit, angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 11 }}
+          label={{ value: unit, angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 12 }}
         />
         <Tooltip
           cursor={{ stroke: "var(--muted-foreground)", strokeWidth: 1 }}

@@ -8,6 +8,8 @@ import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetFooter } from '@/components/ui/sheet';
 import { getStandupDraftAction, logStandupAction } from '@/app/standups/actions';
 
+type StandupDraft = NonNullable<Awaited<ReturnType<typeof getStandupDraftAction>>['data']>;
+
 interface StandupDraftDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -17,7 +19,7 @@ interface StandupDraftDialogProps {
 export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDraftDialogProps) {
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
   const [loading, setLoading] = useState(false);
-  const [draft, setDraft] = useState<any | null>(null);
+  const [draft, setDraft] = useState<StandupDraft | null>(null);
   const [today, setToday] = useState('');
   const [blockers, setBlockers] = useState('');
   const [error, setError] = useState('');
@@ -27,7 +29,7 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
     setError('');
     try {
       const result = await getStandupDraftAction(selectedDate);
-      if (result.success) {
+      if (result.success && result.data) {
         setDraft(result.data);
         setToday('');
         setBlockers('');
@@ -74,13 +76,13 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="max-w-2xl">
         <SheetHeader>
-          <SheetTitle>Generate Standup</SheetTitle>
+          <SheetTitle>Generate standup</SheetTitle>
         </SheetHeader>
 
-        <div className="space-y-4 py-4">
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4">
           {!draft ? (
             <>
-              <div>
+              <div className="flex flex-col gap-2">
                 <Label htmlFor="date">Date</Label>
                 <Input
                   id="date"
@@ -91,22 +93,22 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
                 />
               </div>
               <Button onClick={handleGenerateDraft} disabled={loading} className="w-full">
-                {loading ? 'Generating...' : 'Generate Draft'}
+                {loading ? 'Generating...' : 'Generate draft'}
               </Button>
             </>
           ) : (
             <>
-              <div>
+              <div className="flex flex-col gap-2">
                 <Label>Date: {draft.date}</Label>
               </div>
-              <div>
-                <Label htmlFor="yesterday">Yesterday's Summary</Label>
-                <p className="text-sm text-muted-foreground mt-2 max-h-32 overflow-y-auto">
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="yesterday">Yesterday&apos;s summary</Label>
+                <p className="max-h-32 overflow-y-auto text-sm text-muted-foreground">
                   {draft.yesterday || 'No summary available'}
                 </p>
               </div>
-              <div>
-                <Label htmlFor="today">Today's Plans</Label>
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="today">Today&apos;s plans</Label>
                 <Textarea
                   id="today"
                   placeholder="What are you planning to work on today?"
@@ -116,7 +118,7 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
                   rows={4}
                 />
               </div>
-              <div>
+              <div className="flex flex-col gap-2">
                 <Label htmlFor="blockers">Blockers</Label>
                 <Textarea
                   id="blockers"
@@ -128,10 +130,10 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
                 />
               </div>
               {draft.pending_commitments && draft.pending_commitments.length > 0 && (
-                <div>
-                  <Label>Pending Commitments</Label>
+                <div className="flex flex-col gap-2">
+                  <Label>Pending commitments</Label>
                   <div className="text-sm space-y-1">
-                    {draft.pending_commitments.slice(0, 3).map((c: any) => (
+                    {draft.pending_commitments.slice(0, 3).map((c) => (
                       <div key={c.id} className="text-muted-foreground">
                         - {c.title}
                       </div>
@@ -146,7 +148,7 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
               )}
             </>
           )}
-          {error && <div className="text-sm text-red-500">{error}</div>}
+          {error && <div className="text-sm text-destructive">{error}</div>}
         </div>
 
         <SheetFooter>
@@ -155,7 +157,7 @@ export function StandupDraftDialog({ open, onOpenChange, onSuccess }: StandupDra
           </Button>
           {draft && (
             <Button onClick={handleSave} disabled={loading}>
-              {loading ? 'Saving...' : 'Save Standup'}
+              {loading ? 'Saving...' : 'Save standup'}
             </Button>
           )}
         </SheetFooter>

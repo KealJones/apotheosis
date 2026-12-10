@@ -56,11 +56,11 @@ export function CreateProjectDialog({ open, onOpenChange, onSuccess }: CreatePro
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent>
         <SheetHeader>
-          <SheetTitle>Create Project</SheetTitle>
+          <SheetTitle>Create project</SheetTitle>
         </SheetHeader>
 
-        <div className="space-y-4 py-4">
-          <div>
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4">
+          <div className="flex flex-col gap-2">
             <Label htmlFor="slug">Slug</Label>
             <Input
               id="slug"
@@ -69,9 +69,9 @@ export function CreateProjectDialog({ open, onOpenChange, onSuccess }: CreatePro
               onChange={(e) => setSlug(e.target.value)}
               disabled={loading}
             />
-            <p className="text-xs text-muted-foreground mt-1">URL-friendly identifier (no spaces)</p>
+            <p className="text-xs text-muted-foreground">URL-friendly identifier (no spaces)</p>
           </div>
-          <div>
+          <div className="flex flex-col gap-2">
             <Label htmlFor="name">Name</Label>
             <Input
               id="name"
@@ -81,7 +81,7 @@ export function CreateProjectDialog({ open, onOpenChange, onSuccess }: CreatePro
               disabled={loading}
             />
           </div>
-          <div>
+          <div className="flex flex-col gap-2">
             <Label htmlFor="description">Description</Label>
             <Textarea
               id="description"
@@ -92,7 +92,7 @@ export function CreateProjectDialog({ open, onOpenChange, onSuccess }: CreatePro
               rows={3}
             />
           </div>
-          {error && <div className="text-sm text-red-500">{error}</div>}
+          {error && <div className="text-sm text-destructive">{error}</div>}
         </div>
 
         <SheetFooter>

@@ -1,13 +1,17 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { PageShell } from '@/components/page-shell';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
-import { listMeetingsAction } from './actions';
+import { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { Search, Users } from 'lucide-react';
+
+import { PageShell } from '@/components/page-shell';
+import { EmptyState } from '@/components/empty-state';
+import { ListSkeleton } from '@/components/list-skeleton';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { List, ListItem } from '@/components/ui/list';
+import { formatDateTime, formatDuration } from '@/lib/date';
+import { listMeetingsAction } from './actions';
 
 interface Meeting {
   id: number;
@@ -25,87 +29,85 @@ export default function MeetingsPage() {
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
 
-  const loadMeetings = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await listMeetingsAction();
-      if (result.success && result.data) {
-        setMeetings(result.data.meetings);
-      } else {
-        setError(result.error || 'Failed to load meetings');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State updates happen in promise callbacks, never synchronously in the effect body.
+  const fetchMeetings = useCallback(
+    () =>
+      listMeetingsAction()
+        .then((result) => {
+          if (result.success && result.data) {
+            setMeetings(result.data.meetings);
+          } else {
+            setError(result.error || 'Failed to load meetings');
+          }
+        })
+        .catch((err) => setError(err instanceof Error ? err.message : 'Unknown error'))
+        .finally(() => setLoading(false)),
+    []
+  );
 
   useEffect(() => {
-    loadMeetings();
-  }, []);
+    fetchMeetings();
+  }, [fetchMeetings]);
 
   const filteredMeetings = meetings.filter((m) =>
     m.title?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     m.platform?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const formatDuration = (seconds: number | null) => {
-    if (!seconds) return '-';
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins}m ${secs}s`;
-  };
-
   return (
-    <PageShell title="Meetings">
-      <div className="space-y-4">
-        <Input
-          placeholder="Search meetings..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="max-w-sm"
-        />
+    <PageShell
+      title="Meetings"
+      description={loading ? undefined : `${meetings.length} most recent`}
+      dateRange={false}
+    >
+      <div className="flex flex-col gap-4">
+        <div className="relative max-w-sm">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            placeholder="Search meetings"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-8"
+          />
+        </div>
 
-        {error && <div className="text-sm text-red-500">{error}</div>}
+        {error && <p className="text-sm text-destructive">{error}</p>}
 
         {loading ? (
-          <div className="text-sm text-muted-foreground">Loading meetings...</div>
+          <ListSkeleton />
         ) : filteredMeetings.length === 0 ? (
-          <div className="text-sm text-muted-foreground">No meetings found</div>
+          <EmptyState
+            icon={Users}
+            title={searchQuery ? 'No meetings match your search' : 'No meetings yet'}
+            description={searchQuery ? undefined : 'Meetings appear here once the capture daemon records a call.'}
+          />
         ) : (
-          <div className="space-y-2">
-            {filteredMeetings.map((meeting) => (
-              <Link key={meeting.id} href={`/meetings/${meeting.id}`}>
-                <Card className="p-4 hover:bg-accent transition-colors cursor-pointer">
-                  <div className="flex justify-between items-start gap-4">
-                    <div className="flex-1">
-                      <h3 className="font-semibold">
-                        {meeting.title || 'Untitled Meeting'}
-                      </h3>
-                      <div className="flex gap-2 mt-2">
-                        {meeting.platform && (
-                          <Badge variant="outline">{meeting.platform}</Badge>
-                        )}
-                        {meeting.has_summary && (
-                          <Badge variant="secondary">Has Summary</Badge>
-                        )}
-                        <span className="text-xs text-muted-foreground">
-                          {meeting.segment_count} segments
-                        </span>
+          <List>
+            {filteredMeetings.map((meeting) => {
+              const duration = formatDuration(meeting.duration_seconds);
+              return (
+                <ListItem key={meeting.id} className="p-0">
+                  <Link
+                    href={`/meetings/${meeting.id}`}
+                    className="flex items-center gap-4 px-4 py-3 transition-colors hover:bg-accent/50"
+                  >
+                    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                      <p className="truncate text-sm font-medium">{meeting.title || 'Untitled meeting'}</p>
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        {meeting.platform && <Badge variant="outline">{meeting.platform}</Badge>}
+                        {meeting.has_summary && <Badge variant="secondary">Summary</Badge>}
+                        <span className="tabular-nums">{meeting.segment_count} segments</span>
                       </div>
                     </div>
-                    <div className="text-right text-sm text-muted-foreground whitespace-nowrap">
-                      <div>{new Date(meeting.start).toLocaleDateString()}</div>
-                      <div>{new Date(meeting.start).toLocaleTimeString()}</div>
-                      <div className="text-xs mt-1">{formatDuration(meeting.duration_seconds)}</div>
+                    <div className="flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground tabular-nums">
+                      <span className="text-foreground">{formatDateTime(meeting.start)}</span>
+                      <span>{duration ?? '–'}</span>
                     </div>
-                  </div>
-                </Card>
-              </Link>
-            ))}
-          </div>
+                  </Link>
+                </ListItem>
+              );
+            })}
+          </List>
         )}
       </div>
     </PageShell>

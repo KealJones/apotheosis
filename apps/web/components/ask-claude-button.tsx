@@ -22,13 +22,14 @@ export function AskClaudeButton() {
     <Button
       variant="outline"
       size="sm"
+      title="Ask Claude about this page"
       onClick={() => {
         const about = window.location.pathname + window.location.search;
         router.push(`/chat?about=${encodeURIComponent(about)}`);
       }}
     >
       <Sparkles />
-      Ask Claude about this page
+      Ask Claude
     </Button>
   );
 }

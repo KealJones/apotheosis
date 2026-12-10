@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { getEvidenceItem } from "@/lib/data";
+import { Markdown } from "@/components/markdown";
 import { PageShell } from "@/components/page-shell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -18,7 +19,7 @@ export default async function EvidencePage({ params }: PageProps<"/review/eviden
   const native = item.source === "meetings" ? `/meetings/${item.key}` : null;
 
   return (
-    <PageShell title="Evidence">
+    <PageShell title="Evidence" dateRange={false}>
       <Card size="sm">
         <CardHeader>
           <CardDescription>
@@ -28,7 +29,7 @@ export default async function EvidencePage({ params }: PageProps<"/review/eviden
           <CardTitle data-evidence-ref={item.ref}>{item.title}</CardTitle>
         </CardHeader>
         <CardContent className="flex flex-col gap-3">
-          <p className="whitespace-pre-wrap text-sm">{item.text}</p>
+          <Markdown text={item.text} />
           <div className="flex gap-3 text-sm">
             {native && (
               <Link href={native} className="underline underline-offset-4">

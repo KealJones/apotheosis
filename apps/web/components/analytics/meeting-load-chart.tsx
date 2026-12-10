@@ -29,17 +29,17 @@ export function MeetingLoadChart({ data }: { data: MeetingLoadWeek[] }) {
           <XAxis
             dataKey="week"
             stroke="var(--muted-foreground)"
-            fontSize={11}
+            fontSize={12}
             tickLine={false}
             axisLine={{ stroke: "var(--border)" }}
-            label={{ value: "ISO week", position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 11 }}
+            label={{ value: "ISO week", position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 12 }}
           />
           <YAxis
             stroke="var(--muted-foreground)"
-            fontSize={11}
+            fontSize={12}
             tickLine={false}
             axisLine={false}
-            label={{ value: "Hours", angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 11 }}
+            label={{ value: "Hours", angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 12 }}
           />
           <Tooltip cursor={{ fill: "var(--accent)" }} content={(props) => <ChartTooltip {...props} unit="hours" />} />
           <Bar dataKey="hours" name="Meeting hours" radius={[4, 4, 0, 0]} barSize={28} fill="var(--chart-1)" isAnimationActive={false} />

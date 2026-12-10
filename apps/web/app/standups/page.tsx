@@ -1,11 +1,16 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
+import { ClipboardList, Plus, Search } from 'lucide-react';
+
 import { PageShell } from '@/components/page-shell';
+import { EmptyState } from '@/components/empty-state';
+import { Markdown } from '@/components/markdown';
+import { ListSkeleton } from '@/components/list-skeleton';
 import { StandupDraftDialog } from '@/components/standup-draft-dialog';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { List, ListItem } from '@/components/ui/list';
 import { listStandupsAction } from './actions';
 
 interface Standup {
@@ -16,6 +21,15 @@ interface Standup {
   generated_at: string;
 }
 
+function Section({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <Markdown text={text} />
+    </div>
+  );
+}
+
 export default function StandupsPage() {
   const [standups, setStandups] = useState<Standup[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,26 +37,31 @@ export default function StandupsPage() {
   const [draftDialogOpen, setDraftDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  const loadStandups = async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const result = await listStandupsAction(100, 0);
-      if (result.success && result.data) {
-        setStandups(result.data.standups);
-      } else {
-        setError(result.error || 'Failed to load standups');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unknown error');
-    } finally {
-      setLoading(false);
-    }
-  };
+  // State updates happen in promise callbacks, never synchronously in the effect body.
+  const fetchStandups = useCallback(
+    () =>
+      listStandupsAction(100, 0)
+        .then((result) => {
+          if (result.success && result.data) {
+            setStandups(result.data.standups);
+          } else {
+            setError(result.error || 'Failed to load standups');
+          }
+        })
+        .catch((err) => setError(err instanceof Error ? err.message : 'Unknown error'))
+        .finally(() => setLoading(false)),
+    []
+  );
 
   useEffect(() => {
-    loadStandups();
-  }, []);
+    fetchStandups();
+  }, [fetchStandups]);
+
+  const loadStandups = () => {
+    setLoading(true);
+    setError('');
+    fetchStandups();
+  };
 
   const filteredStandups = standups.filter((s) =>
     s.date.includes(searchQuery) ||
@@ -51,51 +70,58 @@ export default function StandupsPage() {
   );
 
   return (
-    <PageShell title="Standups">
-      <div className="space-y-4">
-        <div className="flex gap-3">
+    <PageShell
+      title="Standups"
+      description="Daily updates, newest first"
+      dateRange={false}
+      actions={
+        <Button size="sm" onClick={() => setDraftDialogOpen(true)}>
+          <Plus data-icon="inline-start" />
+          Generate for date
+        </Button>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <div className="relative max-w-sm">
+          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
-            placeholder="Search standups..."
+            placeholder="Search standups"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="max-w-sm"
+            className="pl-8"
           />
-          <Button onClick={() => setDraftDialogOpen(true)}>Generate for Date</Button>
         </div>
 
-        {error && <div className="text-sm text-red-500">{error}</div>}
+        {error && <p className="text-sm text-destructive">{error}</p>}
 
         {loading ? (
-          <div className="text-sm text-muted-foreground">Loading standups...</div>
+          <ListSkeleton rows={4} />
         ) : filteredStandups.length === 0 ? (
-          <div className="text-sm text-muted-foreground">No standups found</div>
+          <EmptyState
+            icon={ClipboardList}
+            title={searchQuery ? 'No standups match your search' : 'No standups yet'}
+            description={searchQuery ? undefined : 'Generate one from captured activity to get started.'}
+          />
         ) : (
-          <div className="space-y-2">
+          <List>
             {filteredStandups.map((standup) => (
-              <Card key={standup.date} className="p-4">
-                <div className="flex justify-between items-start gap-4">
-                  <div className="flex-1">
-                    <h3 className="font-semibold">{standup.date}</h3>
-                    {standup.today && (
-                      <div className="text-sm mt-2">
-                        <p className="font-medium">Today:</p>
-                        <p className="text-muted-foreground">{standup.today}</p>
-                      </div>
-                    )}
-                    {standup.blockers && (
-                      <div className="text-sm mt-2">
-                        <p className="font-medium">Blockers:</p>
-                        <p className="text-muted-foreground">{standup.blockers}</p>
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-xs text-muted-foreground whitespace-nowrap">
-                    {new Date(standup.generated_at).toLocaleDateString()}
-                  </div>
+              <ListItem key={standup.date} className="gap-3 py-4 md:grid md:grid-cols-[9rem_1fr] md:gap-6">
+                <div className="flex items-baseline justify-between gap-2 md:flex-col md:justify-start md:gap-0.5">
+                  <p className="text-sm font-medium tabular-nums">{standup.date}</p>
+                  <p className="text-xs text-muted-foreground tabular-nums">
+                    Generated {new Date(standup.generated_at).toLocaleDateString()}
+                  </p>
                 </div>
-              </Card>
+                <div className="flex min-w-0 flex-col gap-3">
+                  {standup.today && <Section label="Today" text={standup.today} />}
+                  {standup.blockers && <Section label="Blockers" text={standup.blockers} />}
+                  {!standup.today && !standup.blockers && (
+                    <p className="text-sm text-muted-foreground">Nothing logged for today or blockers.</p>
+                  )}
+                </div>
+              </ListItem>
             ))}
-          </div>
+          </List>
         )}
       </div>
 

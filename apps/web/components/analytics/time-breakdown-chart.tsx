@@ -1,6 +1,6 @@
 "use client";
 
-import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ChartEmpty } from "@/components/analytics/chart-empty";
 import { ChartTooltip } from "@/components/analytics/chart-tooltip";
@@ -44,20 +44,19 @@ export function TimeBreakdownChart({ data }: { data: TimeBreakdownPoint[] }) {
           <XAxis
             dataKey="day"
             stroke="var(--muted-foreground)"
-            fontSize={11}
+            fontSize={12}
             tickLine={false}
             axisLine={{ stroke: "var(--border)" }}
-            label={{ value: "Date", position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 11 }}
+            label={{ value: "Date", position: "insideBottom", offset: -10, fill: "var(--muted-foreground)", fontSize: 12 }}
           />
           <YAxis
             stroke="var(--muted-foreground)"
-            fontSize={11}
+            fontSize={12}
             tickLine={false}
             axisLine={false}
-            label={{ value: "Hours", angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 11 }}
+            label={{ value: "Hours", angle: -90, position: "insideLeft", fill: "var(--muted-foreground)", fontSize: 12 }}
           />
           <Tooltip cursor={{ fill: "var(--accent)" }} content={(props) => <ChartTooltip {...props} unit="hours" />} />
-          <Legend wrapperStyle={{ fontSize: 12, color: "var(--muted-foreground)" }} />
           {SERIES.map((s) => (
             <Bar
               key={s.key}
