@@ -1,8 +1,24 @@
-# Apotheosis
+<p align="center">
+  <img src="apps/web/app/icon.svg" width="88" height="88" alt="Apotheosis icon">
+</p>
 
-ADHD-friendly work tracker that runs silently in the background, captures what you're doing, and turns it into standups, timelines, and a portfolio of your impact — all local, all private.
+<h1 align="center">Apotheosis</h1>
+
+<p align="center">ADHD-friendly work tracker that runs silently in the background, captures what you're doing, and turns it into standups, timelines, and a portfolio of your impact. All local, all private.</p>
+
+<p align="center">
+  <img src="docs/screenshots/today.png" alt="Today page: open commitments from GitHub, Slack and meetings ranked for today, next to the standup panel" width="900">
+</p>
 
 > **Before you install:** this records your screen and, if you opt in, meetings and Slack. Read [Safety, legality, and your responsibility](#safety-legality-and-your-responsibility) and the [disclaimer](#disclaimer-and-assumption-of-risk) first.
+
+## Screenshots
+
+| Meeting detail | Analytics |
+|---|---|
+| ![Meeting detail page with summary, decisions, commitments with quotes, and related Jira and GitHub links](docs/screenshots/meeting.png) | ![Analytics page with time by app, time by project and context-switch charts](docs/screenshots/analytics.png) |
+
+After a call, the meeting page lists what you committed to (with the quote it came from), what others will do, related tickets and PRs, and a few coaching notes. All screenshots use made-up demo data; see [Demo data](#demo-data).
 
 ## Getting started
 
@@ -12,7 +28,7 @@ ADHD-friendly work tracker that runs silently in the background, captures what y
 - Node.js >= 24
 - Swift toolchain (Xcode or `swift` CLI)
 - GitHub CLI (`gh`) authenticated, for PR tracking
-- [Ollama](https://ollama.com) (optional), only for the local-model features (meeting summaries, Slack digests and classification)
+- [Ollama](https://ollama.com) (optional), for the model features when `model_provider` is `"local"` (the default): meeting summaries, copilot suggestions, Slack digests and classification
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) installed
 
 ### Quick setup
@@ -273,11 +289,11 @@ The shared core in `packages/core/src` holds the rest:
 | `todo_list` / `todo_add` / `todo_resolve` / `todo_snooze` | Ranked commitments ledger: list, add manually, resolve (done / dismissed / not a thing), snooze |
 | `run_detectors` | Forces a detector pass now: commitment detectors, Slack digest refresh (if enabled), then unloads the local model |
 | `list_meetings` / `get_meeting` / `search_meetings` | Browse, fetch and full-text search meeting transcripts |
-| `summarize_meeting` | Structured meeting summary via a local Ollama model |
+| `summarize_meeting` | Structured meeting summary, links and coaching notes via the configured model provider |
 | `delete_meeting` | Deletes a meeting, its segments and any leftover audio |
 | `list_uncorrelated_meetings` / `link_meeting_calendar_event` | Match meetings to Google Calendar events |
 | `evidence_report` | Compact evidence payload for reviews, promo packets and brag docs |
-| `review_status` | Scores evidence against the configured leveling guide (local Ollama model) |
+| `review_status` | Scores evidence against the configured leveling guide (configured model provider) |
 | `log_usage` / `usage_stats` | Track and report MCP tool and skill usage |
 
 **Data processing pipeline (`summarize.ts`):**
@@ -316,7 +332,7 @@ pnpm --filter @apotheosis/web dev    # development (fast rebuilds, verbose outpu
 pnpm --filter @apotheosis/web start   # production (built dist, minimal logging)
 ```
 
-Both bind to `127.0.0.1:4317` (localhost only — this is a personal local tool with no auth layer or API key validation). Every route reads real data straight from `~/Library/Application Support/apotheosis/apotheosis.db`; there is no demo or seed mode. The server refuses to start if the `HOST` environment variable is set to anything routable.
+Both bind to `127.0.0.1:4317` (localhost only: this is a personal local tool with no auth layer or API key validation). Every route reads real data straight from `~/Library/Application Support/apotheosis/apotheosis.db` (or `$DATA_DIR`, see [Demo data](#demo-data)). The server refuses to start if the `HOST` environment variable is set to anything routable.
 
 **Dashboard pages:**
 
@@ -325,7 +341,8 @@ Both bind to `127.0.0.1:4317` (localhost only — this is a personal local tool 
 - `/timeline`: Scrollable timeline of today's activity, grouped into work sessions, with OCR text
 - `/standups` — Log standups: browse past standups, generate a draft for any date, save new entries
 - `/projects` — Portfolio of past projects with tagged evidence, related PRs, and time-spent sparklines
-- `/meetings`: Meeting transcripts and summaries (macOS 26+ with `meetings.enabled = true`): list meetings, view transcript and action items, summarize with the local Ollama model
+- `/meetings`: Meeting transcripts and summaries (macOS 26+ with `meetings.enabled = true`). Each meeting page shows the summary and decisions, what you committed to and what you were asked (each with its quote and whether it's on Today), what others will do, related Jira/GitHub/Confluence links, a short "How it went" coaching section, and the transcript. See [After a meeting](#after-a-meeting).
+- `/copilot`: Live meeting assistant while a meeting is recording. Suggests what to say, flags asks worth declining or re-scoping, gives realistic estimates against your open commitments, and keeps a Related work panel of tickets, PRs and docs that come up. Type standing instructions ("keep it short", "focus on the migration timeline") into "Tell copilot..." to steer it; they're saved per meeting. Assist mode is the default; Advocate mode loads your review brief and pushes for credit, only when you turn it on.
 - `/analytics` — Charts: active hours per day, time by app/project, context-switch rate, coding/meeting/Slack time, AI tool usage
 - `/review` — Year-to-date leveling rubric, evidence scoring, and promo packet drafting. Ships with a generic example rubric in `config/`; drop your company's `promo-packet.yaml` and ladder into `~/Library/Application Support/apotheosis/config/` to use your own (it wins over the example and stays out of git). `scripts/gen-leveling-yaml.mjs` converts a CSV ladder export.
 - `/db` — Raw SQL sandbox (SELECT only, read-only connection, LIMIT 1000 enforced)
@@ -406,7 +423,36 @@ An embedded Claude chat with every Apotheosis MCP tool attached. It runs the Cla
 - "Open in Claude Code" opens Terminal in the repo running `claude` with your prompt.
 - `GET /api/chat/health` reports whether the CLI is found and logged in. If it says you're logged out, run `claude` and log in again.
 
-Prerequisites: `pnpm install` at the repo root and `pnpm --filter apotheosis-mcp build` (the chat spawns `apps/mcp/dist/server.js`). If `claude` isn't on the server's PATH, set `APOTHEOSIS_CLAUDE_PATH`.
+Prerequisites: `pnpm install` at the repo root and the MCP server Launch Agent running (the chat connects to it at `http://localhost:47330/mcp`). If `claude` isn't on the server's PATH, set `APOTHEOSIS_CLAUDE_PATH`.
+
+#### Model provider: local or Claude
+
+Everything that needs a model (meeting summaries, copilot suggestions, Slack classification and digests, review scoring) goes through one setting, `model_provider` in `user-config.json`:
+
+- `"local"` (default): Ollama on this Mac (`APOTHEOSIS_OLLAMA_MODEL`, default `gemma4:e4b`). Nothing leaves the machine.
+- `"claude"`: your Claude subscription through the installed `claude` CLI (Sonnet for quick calls, Opus for meeting summaries). This also turns on read-only lookups through your Claude connectors (Jira, GitHub, Confluence and whatever else you've connected), so links get verified and the copilot can research gaps like "no idea what X has done on Y".
+
+Switch it from the Local / Claude toggle at the bottom of the dashboard sidebar, or set `APOTHEOSIS_MODEL_PROVIDER` for one process. Background lookups can never write: write tools are denied outright since nobody is there to approve them. Which connectors from `~/.mcp.json` to pass along is `"claude": { "mcp_servers": [...] }` (default `github`, `sourcegraph`, `atlassian`).
+
+#### After a meeting
+
+The always-on MCP server checks every minute for meetings that ended in the last two days with a finished transcript (at least 20 segments) and no summary yet, and runs the post-meeting pass once per meeting, whether or not the dashboard is open. The pass writes the summary, links and coaching notes, then runs the meeting detector so your promises land on Today: clear ones as open commitments, hedged ones ("maybe I could look at it") with lower confidence, and requests made of you prefixed "Asked:". They stay open until you resolve them. "Regenerate" on the meeting page re-runs it.
+
+#### Google Meet captions (optional)
+
+`apps/meet-captions/` is a small Chrome extension that sends Meet's live captions to the MCP server (`POST /captions`, loopback and `chrome-extension://` origins only). Captions have real speaker names and no echo, so when a meeting has them the copilot and the post-meeting pass use them instead of speech-to-text. Nothing is stored unless the capture daemon is already recording that meeting. Install steps are in [`apps/meet-captions/README.md`](apps/meet-captions/README.md).
+
+#### Demo data
+
+To try the dashboard without capturing anything (or to take screenshots), seed a throwaway data directory with a made-up team and point the dashboard at it:
+
+```bash
+pnpm --filter @apotheosis/core build
+node packages/core/scripts/seed-demo.mjs /tmp/apotheosis-demo
+DATA_DIR=/tmp/apotheosis-demo pnpm --filter @apotheosis/web dev
+```
+
+The script refuses your real data directory and any directory that already has a database.
 
 ### Claude Code skills (`.claude/skills/`)
 
