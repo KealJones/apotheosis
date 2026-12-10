@@ -2,12 +2,19 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { loadRubric, scoreReview, type CriterionScore, type ReviewResult, type Rubric } from "@/lib/data";
+import {
+  loadRubric,
+  scoreReview,
+  type CriterionScore,
+  type ReviewResult,
+  type Rubric,
+  type StatementScore,
+} from "@/lib/data";
 import { Markdown } from "@/components/markdown";
 import { PageShell } from "@/components/page-shell";
 import { LevelPickers, ReviewActions } from "@/components/review/review-controls";
 import { StatCard } from "@/components/stat-card";
-import { StatusBadge } from "@/components/status-badge";
+import { StatusBadge, StatusMark } from "@/components/status-badge";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 type Params = Record<string, string | string[] | undefined>;
@@ -22,7 +29,40 @@ function Expectation({ label, text }: { label: string; text: string | null }) {
   );
 }
 
+/** The target bar, one judged statement per line: marker, statement, and the records behind it. */
+function JudgedStatements({ label, bullets, cited }: { label: string; bullets: StatementScore[]; cited: CriterionScore["cited"] }) {
+  const byRef = new Map(cited.map((i) => [i.ref, i]));
+  return (
+    <div className="flex flex-col gap-1">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <ul className="flex flex-col gap-2 text-sm">
+        {bullets.map((b, n) => (
+          <li key={n} className="flex gap-2" data-statement-status={b.status}>
+            <StatusMark status={b.status} className="mt-0.5" />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span>{b.text}</span>
+              {b.refs.length > 0 && (
+                <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                  {b.refs.map((ref) => {
+                    const i = byRef.get(ref);
+                    return i ? (
+                      <Link key={ref} href={i.href} className="truncate underline-offset-4 hover:underline" data-evidence-ref={ref}>
+                        {i.title.length > 60 ? `${i.title.slice(0, 60)}...` : i.title}
+                      </Link>
+                    ) : null;
+                  })}
+                </span>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 function CriterionCard({ c, review }: { c: CriterionScore; review: ReviewResult }) {
+  const targetLabel = `Target: ${review.target_level.code} ${review.target_level.title}`;
   return (
     <Card id={`criterion-${c.criterion_id}`}>
       <CardHeader>
@@ -34,7 +74,11 @@ function CriterionCard({ c, review }: { c: CriterionScore; review: ReviewResult 
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         <div className="grid gap-4 rounded-lg bg-muted/40 p-3 md:grid-cols-2">
-          <Expectation label={`Target: ${review.target_level.code} ${review.target_level.title}`} text={c.target_expectation} />
+          {c.bullets ? (
+            <JudgedStatements label={targetLabel} bullets={c.bullets} cited={c.cited} />
+          ) : (
+            <Expectation label={targetLabel} text={c.target_expectation} />
+          )}
           <Expectation label={`Current: ${review.current_level.code} ${review.current_level.title}`} text={c.current_expectation} />
         </div>
 

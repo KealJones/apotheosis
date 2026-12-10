@@ -9,6 +9,7 @@ import { ensureReviewScoreCache } from '../../src/db.js';
 import {
   checkWriting,
   collectEvidence,
+  expectationStatements,
   getEvidenceItem,
   getLevel,
   loadRubric,
@@ -80,6 +81,14 @@ function insertSample(iso: string, fields: { window_title?: string; url?: string
     db.prepare('INSERT INTO samples (taken_at, window_title, url, document_path, screenshot_path) VALUES (?, ?, ?, ?, ?)')
       .run(at(iso), fields.window_title ?? null, fields.url ?? null, fields.document_path ?? null, 'none.png').lastInsertRowid
   );
+}
+
+/** The example rubric with one criterion's P4 bar replaced. */
+function withTarget(id: string, text: string): Rubric {
+  return {
+    ...rubric,
+    criteria: rubric.criteria.map((c) => (c.id === id ? { ...c, expectations: { ...c.expectations, p4: text } } : c)),
+  };
 }
 
 const gapVerdict = JSON.stringify({ status: 'gap', cited_refs: [], rationale: 'Nothing at the bar.', missing: 'More.' });
@@ -452,6 +461,98 @@ describe('collectEvidence', () => {
 
     db.prepare('DELETE FROM samples WHERE id = ?').run(sample);
     fs.rmSync(repo, { recursive: true, force: true });
+  });
+});
+
+describe('expectationStatements', () => {
+  it('splits list items, else paragraphs, and leaves a single statement whole', () => {
+    expect(expectationStatements('- I lead rollouts\n- I mentor\n  engineers on other teams')).toEqual([
+      'I lead rollouts',
+      'I mentor engineers on other teams',
+    ]);
+    expect(expectationStatements('I lead rollouts.\n\n\nI mentor\nengineers.')).toEqual(['I lead rollouts.', 'I mentor engineers.']);
+    expect(expectationStatements('I lead rollouts.')).toEqual([]);
+    expect(expectationStatements(null)).toEqual([]);
+  });
+});
+
+describe('per-statement scoring', () => {
+  const BAR = 'I lead cross-team rollouts.\n\nI mentor engineers on other teams.';
+
+  it('judges each statement under the citation rules, and holds the criterion below met unless all are', async () => {
+    const r2 = withTarget('role_focus', BAR);
+    const a = insertStandup('2024-02-05', 'Led the cross-team migration to the new build system for 4 teams.');
+    const b = insertStandup('2024-07-10', 'Led the cross-team rollout of the release checklist for 3 teams.');
+    const chatFn = vi.fn(async (m: OllamaChatMessage[]) => {
+      if (criterionOf(m) !== 'Role Focus') return gapVerdict;
+      expect(m[1].content).toContain('1. I lead cross-team rollouts.\n2. I mentor engineers on other teams.');
+      expect(m[0].content).toContain('"statements": [{"n": 1');
+      return JSON.stringify({
+        status: 'met',
+        cited_refs: [],
+        rationale: 'Led rollouts across teams.',
+        missing: 'Mentoring outside the team.',
+        statements: [
+          { n: 1, status: 'met', cited_refs: [`standups:${a}`, `standups:${b}`] },
+          { n: 2, status: 'partial', cited_refs: ['standups:999999'] },
+        ],
+      });
+    });
+    const role = async () => (await scoreReview({ rubric: r2, ...RANGE, chatFn })).criteria.find((c) => c.criterion_id === 'role_focus')!;
+
+    const c = await role();
+    expect(c.bullets).toEqual([
+      { text: 'I lead cross-team rollouts.', status: 'met', refs: [`standups:${a}`, `standups:${b}`] },
+      // Its only citation was invented, so it has nothing behind it.
+      { text: 'I mentor engineers on other teams.', status: 'unmet', refs: [] },
+    ]);
+    expect(c.status).toBe('partial');
+    expect(c.rationale).toMatch(/^Held at partial: not every statement of the bar is met\./);
+    // Statement refs count as the criterion's citations even when the top-level list is empty.
+    expect(c.cited.map((i) => i.ref).sort()).toEqual([`standups:${a}`, `standups:${b}`].sort());
+    expect(c.rejected_citations).toEqual(['standups:999999']);
+
+    const again = await role();
+    expect(again.cached).toBe(true);
+    expect(again.bullets).toEqual(c.bullets);
+    db.prepare('DELETE FROM standups WHERE id IN (?, ?)').run(a, b);
+  });
+
+  it('holds a statement at partial when its citations do not span the sustained-behavior window', async () => {
+    const a = insertStandup('2024-02-01', 'Led the incident review.');
+    const chatFn = async (m: OllamaChatMessage[]) =>
+      criterionOf(m) !== 'Role Focus'
+        ? gapVerdict
+        : JSON.stringify({
+            status: 'partial', cited_refs: [], rationale: 'Some.', missing: 'More.',
+            statements: [{ n: 1, status: 'met', cited_refs: [`standups:${a}`] }, { n: 2, status: 'unmet', cited_refs: [] }],
+          });
+    const c = (await scoreReview({ rubric: withTarget('role_focus', BAR), ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(c.bullets!.map((x) => x.status)).toEqual(['partial', 'unmet']);
+    db.prepare('DELETE FROM standups WHERE id = ?').run(a);
+  });
+
+  it('shows no markers when the model skips a statement, and all unmet when there is nothing to cite', async () => {
+    const r2 = withTarget('role_focus', BAR);
+    const empty = (await scoreReview({ rubric: r2, ...RANGE, chatFn: async () => gapVerdict })).criteria.find((c) => c.criterion_id === 'role_focus')!;
+    expect(empty.decided_by).toBe('rule');
+    expect(empty.bullets!.map((x) => x.status)).toEqual(['unmet', 'unmet']);
+
+    const a = insertStandup('2024-02-05', 'Led the cross-team migration.');
+    const chatFn = async (m: OllamaChatMessage[]) =>
+      criterionOf(m) !== 'Role Focus'
+        ? gapVerdict
+        : JSON.stringify({
+            status: 'partial', cited_refs: [`standups:${a}`], rationale: 'Some.', missing: 'More.',
+            statements: [{ n: 1, status: 'met', cited_refs: [`standups:${a}`] }],
+          });
+    const c = (await scoreReview({ rubric: r2, ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(c.status).toBe('partial');
+    expect(c.bullets).toBeNull();
+    // A single-statement bar never gets markers.
+    const single = (await scoreReview({ rubric, ...RANGE, chatFn })).criteria.find((x) => x.criterion_id === 'role_focus')!;
+    expect(single.bullets).toBeNull();
+    db.prepare('DELETE FROM standups WHERE id = ?').run(a);
   });
 });
 
